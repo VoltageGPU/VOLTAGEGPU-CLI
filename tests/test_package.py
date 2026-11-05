@@ -1,4 +1,4 @@
-"""Package-level guards: branding, Python support, version consistency."""
+"""Package-level guards: branding, Python support, version consistency, archive content."""
 
 import ast
 import re
@@ -9,26 +9,40 @@ import pytest
 
 import volt
 
+from .conftest import ADJECTIVE_STEM, SUPPLIER_NAMES, plain
+
 ROOT = Path(__file__).resolve().parent.parent
+# Everything public, on PyPI or on GitHub: the package and its scripts, README, changelog, example and tests.
 PUBLIC_FILES = sorted(
-    [*ROOT.joinpath("volt").rglob("*.py"), ROOT / "README.md", ROOT / "CHANGELOG.md", ROOT / "pyproject.toml",
+    [*(p for p in ROOT.joinpath("volt").rglob("*") if p.is_file() and "__pycache__" not in p.parts),
+     *ROOT.joinpath("tests").rglob("*.py"), ROOT / "README.md", ROOT / "CHANGELOG.md", ROOT / "pyproject.toml",
      *ROOT.joinpath("examples").rglob("*.py")]
 )
-# The only file allowed to spell the internal names is the scrubber that removes them.
-ALLOWED = {ROOT / "volt" / "sdk" / "errors.py"}
-FORBIDDEN = re.compile(r"\b(?:lium|celium|bittensor|targon|datura)\b|decentrali[sz]ed|gpu cloud", re.IGNORECASE)
+# No exception, not even the scrubber (it keeps the names base64-encoded). Any case, even inside a word:
+# the supplier names, their adjective and two more terms that are never published.
+FORBIDDEN = re.compile(
+    "|".join(re.escape(w) for w in (*SUPPLIER_NAMES, ADJECTIVE_STEM, plain("Y2h1dGVz"), plain("Z3B1IGNsb3Vk"))), re.IGNORECASE)
 
 
-@pytest.mark.parametrize("path", [p for p in PUBLIC_FILES if p not in ALLOWED], ids=lambda p: str(p.relative_to(ROOT)))
+@pytest.mark.parametrize("path", PUBLIC_FILES, ids=lambda p: str(p.relative_to(ROOT)))
 def test_no_internal_supplier_name_in_public_files(path):
-    text = path.read_text(encoding="utf-8")
-    match = FORBIDDEN.search(text)
-    assert match is None, f"{path.name} mentions {match.group(0)!r}"
+    match = FORBIDDEN.search(path.read_text(encoding="utf-8"))
+    offset = match.start() if match else None
+    # The offset, not the match object (pytest would print the word): CI logs are public too.
+    assert offset is None, f"{path.name} spells a forbidden word at offset {offset}"
 
 
 def test_no_package_named_after_a_supplier():
     names = {p.name.lower() for p in ROOT.joinpath("volt").rglob("*")}
-    assert not any("lium" in n or "targon" in n for n in names)
+    assert not any(word in n for n in names for word in SUPPLIER_NAMES)
+
+
+def test_archives_ship_only_the_package():
+    """The sdist holds what builds the wheel (hatchling adds PKG-INFO and .gitignore), the wheel holds volt/."""
+    tomllib = pytest.importorskip("tomllib")  # Python 3.11 or newer
+    targets = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["hatch"]["build"]["targets"]
+    assert sorted(targets["sdist"]["include"]) == ["/LICENSE", "/README.md", "/pyproject.toml", "/volt"]
+    assert targets["wheel"]["packages"] == ["volt"]
 
 
 @pytest.mark.parametrize("path", sorted(ROOT.joinpath("volt").rglob("*.py")), ids=lambda p: p.name)

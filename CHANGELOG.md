@@ -4,6 +4,12 @@ All notable changes to `voltagegpu-cli` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [2.0.2] - 2026-11-05
+
+### Changed
+- The source archive (sdist) only holds what builds the package: `volt/`, `pyproject.toml`, `README.md`
+  and `LICENSE`; the tests and the example stay in the Git repository. Commands and SDK are unchanged.
+
 ## [2.0.1] - 2026-10-27
 
 Found by an end-to-end test of the agent offer in production.

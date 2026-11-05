@@ -1,7 +1,9 @@
+import pytest
+
 from volt.sdk.errors import ApiError, scrub
 from volt.sdk.models import Balance, DeployResult, Machine, Pod, SshKey, clean_gpu_name
 
-from .conftest import CONFIDENTIAL_MACHINES, SSH_KEYS, STANDARD_MACHINES, STANDARD_POD, VM_POD
+from .conftest import ADJECTIVE_STEM, CONFIDENTIAL_MACHINES, SSH_KEYS, STANDARD_MACHINES, STANDARD_POD, SUPPLIER_NAMES, VM_POD
 
 
 def test_standard_machine():
@@ -47,11 +49,24 @@ def test_ssh_key_summary_and_balance():
 
 
 def test_scrub_removes_internal_supplier_names():
-    text = scrub("Error from Lium: targon rejected the decentralized request (celium)")
-    assert "lium" not in text.lower() and "targon" not in text.lower() and "decentral" not in text.lower()
-    assert scrub("Helium cooling") == "Helium cooling"
+    # The second name is also the end of the first one: both are masked, but only as whole words.
+    whole, tail, other = SUPPLIER_NAMES[0], SUPPLIER_NAMES[1], SUPPLIER_NAMES[3]
+    text = scrub(f"Error from {tail.title()}: {other} rejected the {ADJECTIVE_STEM}zed request ({whole})")
+    assert text == "Error from provider: provider rejected the request (provider)"
+    assert scrub(f"He{tail} cooling") == f"He{tail} cooling"
+
+
+# Numbered ids: a test id must not spell the name either (CI logs are public).
+@pytest.mark.parametrize("name", SUPPLIER_NAMES, ids=[f"name{i}" for i in range(len(SUPPLIER_NAMES))])
+def test_scrub_masks_each_name_in_any_case(name):
+    assert scrub(f"{name.upper()} timed out, {name.title()} too") == "provider timed out, provider too"
+
+
+@pytest.mark.parametrize("ending", ["sed", "zed"])
+def test_scrub_drops_the_adjective_in_both_spellings(ending):
+    assert scrub(f"the {ADJECTIVE_STEM.upper()}{ending} network is busy") == "the network is busy"
 
 
 def test_api_error_messages_are_scrubbed():
-    err = ApiError.from_response(502, {"error": "Targon said no"})
-    assert "Targon" not in str(err)
+    err = ApiError.from_response(502, {"error": f"{SUPPLIER_NAMES[3].title()} said no"})
+    assert str(err) == "provider said no"

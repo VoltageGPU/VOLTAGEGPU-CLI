@@ -2,21 +2,31 @@
 
 from __future__ import annotations
 
+import base64
 import re
 from typing import Any, Mapping, Optional
 
+
+def _plain(encoded: str) -> str:
+    return base64.b64decode(encoded).decode("ascii")
+
+
 # Defence in depth: the API already answers in brand-neutral English, but an
 # error relayed from an upstream system must never reach a terminal with an
-# internal supplier name in it.
-_INTERNAL_NAMES = re.compile(r"\b(?:celium|lium|bittensor|targon|datura)\b", re.IGNORECASE)
-_DECENTRALIZED = re.compile(r"\bdecentrali[sz]ed\s*", re.IGNORECASE)
+# internal supplier name in it. The names, and the stem of the adjective
+# dropped with them ("-sed" or "-zed"), are base64-encoded so that the
+# published package never spells them.
+_NAMES = ("Y2VsaXVt", "bGl1bQ==", "Yml0dGVuc29y", "dGFyZ29u", "ZGF0dXJh")
+_ADJECTIVE_STEM = "ZGVjZW50cmFsaQ=="
+_INTERNAL_NAMES = re.compile(r"\b(?:" + "|".join(re.escape(_plain(n)) for n in _NAMES) + r")\b", re.IGNORECASE)
+_SUPPLIER_ADJECTIVE = re.compile(r"\b" + re.escape(_plain(_ADJECTIVE_STEM)) + r"[sz]ed\s*", re.IGNORECASE)
 _MAX_MESSAGE = 600
 
 
 def scrub(text: str) -> str:
     """Return ``text`` without control characters or internal supplier names, trimmed to a sane length."""
     text = "".join(ch for ch in text if not (ord(ch) < 32 or 127 <= ord(ch) < 160) or ch in "\t\n")
-    cleaned = _DECENTRALIZED.sub("", _INTERNAL_NAMES.sub("provider", text))
+    cleaned = _SUPPLIER_ADJECTIVE.sub("", _INTERNAL_NAMES.sub("provider", text))
     cleaned = " ".join(cleaned.split())
     if len(cleaned) > _MAX_MESSAGE:
         cleaned = cleaned[: _MAX_MESSAGE - 3] + "..."

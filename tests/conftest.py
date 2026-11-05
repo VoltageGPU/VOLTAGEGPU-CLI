@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -12,6 +13,17 @@ from volt.sdk.client import VoltageGPUClient
 from volt.sdk.config import Config
 
 TEST_KEY = "volt_" + "a" * 32 + "_" + "b" * 32
+
+
+def plain(encoded: str) -> str:
+    """Decode a base64 word: the internal supplier names are never written in clear, tests included."""
+    return base64.b64decode(encoded).decode("ascii")
+
+
+# The supplier names that errors are scrubbed of, and the stem of the adjective dropped with them
+# (ending "sed" or "zed"). test_package.py fails on any file that spells one of them in clear.
+SUPPLIER_NAMES = tuple(plain(e) for e in ("Y2VsaXVt", "bGl1bQ==", "Yml0dGVuc29y", "dGFyZ29u", "ZGF0dXJh"))
+ADJECTIVE_STEM = plain("ZGVjZW50cmFsaQ==")
 
 # Shapes captured from the production API on 2026-10-10 (trimmed).
 STANDARD_MACHINES = [

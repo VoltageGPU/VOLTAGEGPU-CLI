@@ -14,7 +14,7 @@ import volt.cli.vgpu as vgpu_mod
 import volt.mcp.server as mcp_mod
 from volt.mcp.server import McpServer
 
-from .conftest import TEST_KEY
+from .conftest import ADJECTIVE_STEM, TEST_KEY
 from .test_vgpu_cli import SEVERAL_KEYS, SNAPSHOT, STANDARD_TIER, VM_LISTED, VM_TIERS, FakeRun, machines, vm_deploy
 
 INFERENCE_KEY = "vgpu_" + "c" * 40
@@ -58,7 +58,7 @@ def test_initialize_and_tools_list(server) -> None:
     assert tools["rm"]["inputSchema"]["required"] == ["name", "confirm"]
     for tool in tools.values():
         text = (tool["description"] + json.dumps(tool["inputSchema"])).lower()
-        assert "free" not in text and "decentrali" not in text
+        assert "free" not in text and ADJECTIVE_STEM not in text
 
 
 def test_unknown_method_and_ping(server) -> None:
