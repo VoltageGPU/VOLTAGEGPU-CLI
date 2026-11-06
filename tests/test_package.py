@@ -45,6 +45,13 @@ def test_archives_ship_only_the_package():
     assert targets["wheel"]["packages"] == ["volt"]
 
 
+def test_verify_extra_installs_the_verifier_that_names_offline_limits():
+    """2.0.3 reads Report.limits and passes accept_offline_tcb, both from voltage-verify 0.3.0."""
+    tomllib = pytest.importorskip("tomllib")  # Python 3.11 or newer
+    extras = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["optional-dependencies"]
+    assert extras["verify"] == ["voltage-verify>=0.3.0"]
+
+
 @pytest.mark.parametrize("path", sorted(ROOT.joinpath("volt").rglob("*.py")), ids=lambda p: p.name)
 def test_sources_parse_as_python_3_10(path):
     ast.parse(path.read_text(encoding="utf-8"), feature_version=(3, 10))

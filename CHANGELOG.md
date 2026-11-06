@@ -4,6 +4,23 @@ All notable changes to `voltagegpu-cli` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [2.0.3] - unreleased
+
+For voltage-verify 0.3.0, whose offline verdict names what it did not check. To be published after
+voltage-verify 0.3.0: the `verify` extra requires it.
+
+### Changed
+- `vgpu attest --offline` with voltage-verify 0.3.0: the TCB and revocation come from the bundle's
+  Intel collateral, not checked against Intel today. The result stays `VERIFIED`, names that limit
+  in the human line and in a new `limits` list of `--json` (empty otherwise), and exits with the new
+  code 10 instead of 0. `--accept-offline-tcb` accepts the limit (exit 0). The local MCP server
+  answers `ATTESTATION_LIMITED` (exit code 10). Exit codes 8 and 9 are unchanged; with
+  voltage-verify 0.2.x nothing changes.
+- The `verify` extra requires `voltage-verify>=0.3.0`.
+- The help of `voltagegpu verify` and the README give the online command first, then
+  `--offline --accept-offline-tcb`. `voltagegpu verify` returns voltage-verify's exit code: 3 for
+  an offline result verified with that limit.
+
 ## [2.0.2] - 2026-11-05
 
 ### Changed
