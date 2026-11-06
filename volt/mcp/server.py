@@ -79,7 +79,11 @@ TOOLS: List[Dict[str, Any]] = [
     {"name": "attest", "description": "Check that a Confidential VM (Intel TDX + NVIDIA) or Confidential CPU (AMD SEV-SNP) machine is genuine: "
      "challenge drawn on this computer, proofs generated in the machine, verified on this computer. Standard pods, dedicated "
      "machines and sandboxes have no tenant attestation.",
-     "inputSchema": {"type": "object", "properties": {"name": {"type": "string"}, "offline": {"type": "boolean"}, "out": {"type": "string"}},
+     "inputSchema": {"type": "object", "properties": {
+         "name": {"type": "string"}, "out": {"type": "string"},
+         "offline": {"type": "boolean", "description": "verify with the Intel collateral inside the bundle, no network call; with "
+                                                       "voltage-verify 0.3.0 the TCB is then not checked against Intel today and a "
+                                                       "VERIFIED comes back as ATTESTATION_LIMITED"}},
                      "required": ["name"], "additionalProperties": False}},
     {"name": "inference", "description": "Chat with a confidential model (ids ending in -TEE) on the OpenAI-compatible API, no GPU to rent. "
      "Needs an inference key (vgpu_...) in VOLTAGEGPU_API_KEY. list_models=true returns the model ids.",
@@ -274,6 +278,9 @@ class McpServer:
     def _attest(self, args: Mapping[str, Any]) -> Any:
         _required(args, "name")
         data, code = ops.attest_machine(self._client, str(args["name"]), out=args.get("out"), offline=bool(args.get("offline")), identity=None)
+        if code == 10:  # VERIFIED with a limit named by voltage-verify 0.3.0 (offline TCB): said, not called a failure
+            raise ops.Fail(code, f"Attestation VERIFIED with a limit: {'; '.join(data.get('limits') or [])}. Attest online "
+                                 "(offline false) for a verdict without it.", "ATTESTATION_LIMITED", {"result": data})
         if code != 0:
             failed = ", ".join(data.get("failed") or [])
             raise ops.Fail(code, f"Attestation {data.get('status')}: {failed}. Do not call this machine confidential.",

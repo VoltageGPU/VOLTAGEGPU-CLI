@@ -48,6 +48,7 @@ EXIT_CODES = {
     7: "unavailable, sold out or over --max-price",
     8: "attestation failed",
     9: "attestation incomplete or local tool missing",
+    10: "attestation verified with a limit (offline TCB)",
 }
 
 # Seams for the tests (no ssh binary, no waiting).
@@ -159,7 +160,8 @@ def vgpu(ctx: click.Context, base_url: Optional[str]) -> None:
     (budget or balance), and call a machine confidential only after `vgpu attest`
     returns VERIFIED. Exit codes: 0 ok, 1 error, 2 usage, 3 key, 4 scope,
     5 not found, 6 budget/balance (402), 7 unavailable, 8 attestation failed,
-    9 attestation incomplete or tool missing.
+    9 attestation incomplete or tool missing, 10 attestation verified with a
+    limit (offline TCB).
     """
     state = ctx.ensure_object(AppState)
     state.base_url = base_url
@@ -332,10 +334,12 @@ def find_instance(client: Any, ref: str) -> Instance:
 
 
 def attest_machine(client: Any, ref: str, *, out: Optional[str], offline: bool, identity: Optional[str],
-                   vmpl: int = 0) -> Tuple[Dict[str, Any], int]:
-    """The whole `vgpu attest` (CLI and local MCP server): result and exit code (0, 8 or 9).
+                   vmpl: int = 0, accept_offline_tcb: bool = False) -> Tuple[Dict[str, Any], int]:
+    """The whole `vgpu attest` (CLI and local MCP server): result and exit code (0, 8, 9 or 10).
 
     ``vmpl``: Confidential CPU only, the VMPL level the SEV-SNP report is requested at (SNP_VMPL).
+    ``accept_offline_tcb``: Confidential VM with ``offline``, accept the limit voltage-verify 0.3.0 names
+    (TCB and revocation from the bundle's Intel collateral): 0 instead of 10.
     """
     inst = find_instance(client, ref)
     try:
@@ -366,7 +370,7 @@ def attest_machine(client: Any, ref: str, *, out: Optional[str], offline: bool, 
     try:
         extracted = attest.extract_archive(archive, folder / "proof")
         if inst.kind == "vm":
-            result = attest.verify_gpu(extracted, challenge, offline=offline)
+            result = attest.verify_gpu(extracted, challenge, offline=offline, accept_offline_tcb=accept_offline_tcb)
         else:
             result = attest.verify_cpu(extracted, challenge, snpguest=_tool("snpguest"), runner=_run, vmpl=vmpl)
     except attest.ToolMissing as exc:
@@ -374,22 +378,30 @@ def attest_machine(client: Any, ref: str, *, out: Optional[str], offline: bool, 
     except attest.AttestError as exc:
         return _attest_failure(inst.kind, challenge, "archive", str(exc))
     data = {"name": inst.name, "id": inst.id, **result.to_dict(), "folder": str(folder)}
-    return data, 0 if result.verified else 9 if result.status == "INCOMPLETE" else 8
+    if result.verified:
+        # A limit named by voltage-verify (offline TCB): 10, its own 3 (3 is the API key here).
+        return data, 10 if result.limits else 0
+    return data, 9 if result.status == "INCOMPLETE" else 8
 
 
 @vgpu.command("attest")
 @click.argument("ref")
-@click.option("--offline", is_flag=True, help="GPU: use the collateral inside the bundle, no network call.")
+@click.option("--offline", is_flag=True,
+              help="GPU: verify with the Intel collateral inside the bundle, no network call. With voltage-verify 0.3.0 the TCB "
+                   "is then not checked against Intel today: VERIFIED names that limit, exit 10.")
+@click.option("--accept-offline-tcb", is_flag=True,
+              help="GPU, with --offline: accept that limit, exit 0 instead of 10 (voltage-verify 0.3.0 or later).")
 @click.option("--out", type=click.Path(file_okay=False), help="Folder for the archive and the report.")
 @click.option("-i", "--identity", help="Private key file (default: VGPU_SSH_KEY).")
 @click.option("--vmpl", type=click.IntRange(0, 3), default=0, show_default=True,
               help="Confidential CPU: VMPL level the SEV-SNP report is requested at (the script asks again at 1 if 0 is refused).")
 @click.option("--json", "as_json", is_flag=True)
 @click.pass_context
-def attest_cmd(ctx: click.Context, ref: str, offline: bool, out: Optional[str], identity: Optional[str], vmpl: int,
-               as_json: bool) -> None:
+def attest_cmd(ctx: click.Context, ref: str, offline: bool, accept_offline_tcb: bool, out: Optional[str], identity: Optional[str],
+               vmpl: int, as_json: bool) -> None:
     """Prove the machine is a genuine TEE: challenge drawn here, proofs made in the VM, checked here."""
-    data, code = attest_machine(_state(ctx).client(), ref, out=out, offline=offline, identity=identity, vmpl=vmpl)
+    data, code = attest_machine(_state(ctx).client(), ref, out=out, offline=offline, identity=identity, vmpl=vmpl,
+                                accept_offline_tcb=accept_offline_tcb)
     failed = data.get("failed") or []
     # 2.0.1: a VM verdict covers the NVIDIA GPU too; say so when its checks passed.
     gpu_checked = any(str(c.get("name", "")).startswith("nvidia.") and c.get("ok") for c in data.get("checks") or [])
@@ -399,6 +411,9 @@ def attest_cmd(ctx: click.Context, ref: str, offline: bool, out: Optional[str], 
         human += f" ({data['detail']})"
     if (data.get("facts") or {}).get("vmpl_fallback"):
         human += " (VMPL 0 refused: the guest is not at VMPL 0; report requested at VMPL 1)"
+    limits = data.get("limits") or []
+    if data.get("verified") and limits:  # 2.0.3: what voltage-verify 0.3.0 says an offline VERIFIED did not check
+        human += f" (limit: {'; '.join(limits)}; run without --offline, or pass --accept-offline-tcb)"
     _emit(as_json, data, human)
     raise click.exceptions.Exit(code)
 

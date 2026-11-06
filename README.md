@@ -91,13 +91,17 @@ commands). On your own machine:
 
 ```bash
 pip install "voltagegpu-cli[verify]"          # installs voltage-verify
-voltagegpu verify bundle.json --offline
 voltagegpu verify bundle.json --challenge <hex-you-issued> --gpus 1
+voltagegpu verify bundle.json --challenge <hex-you-issued> --offline --accept-offline-tcb
 ```
 
 `voltagegpu verify` runs [voltage-verify](https://pypi.org/project/voltage-verify/),
 which checks the Intel TDX quote up to Intel's root and the NVIDIA GPU
-attestation tokens, without trusting VoltageGPU.
+attestation tokens, without trusting VoltageGPU. Online, the TCB status and
+revocation are checked against Intel's collateral of today. `--offline` uses
+the Intel collateral inside the bundle: the verdict names that limit and the
+exit code is 3, unless `--accept-offline-tcb` (voltage-verify 0.3.0 or later).
+`voltagegpu verify` returns voltage-verify's own exit code.
 
 ## Scripting
 
@@ -159,8 +163,11 @@ balance` show the balance as hidden: only a full key reads it.
 script in the machine (`two-proofs-in-the-vm.sh` for a Confidential VM,
 `snp-proof-in-the-vm.sh` for a Confidential CPU tier, both embedded and pinned
 by SHA-256), copies the archive back and verifies it here: `voltage-verify`
-for Intel TDX + NVIDIA (`pip install 'voltagegpu-cli[verify]'`, `--offline`
-for no network). For SEV-SNP: the report is requested at `--vmpl` (0 by
+for Intel TDX + NVIDIA (`pip install 'voltagegpu-cli[verify]'`). `--offline`
+verifies without network, with the Intel collateral inside the bundle: the TCB
+and revocation are then not checked against Intel today, so the result stays
+`VERIFIED` but names that limit (`limits` in `--json`) and exits with 10,
+unless `--accept-offline-tcb`. For SEV-SNP: the report is requested at `--vmpl` (0 by
 default, sent as `SNP_VMPL`; if VMPL 0 is refused, the script says so and asks
 again at 1, and the result reports it), REPORT_DATA equals the challenge, the
 report policy forbids debug and its VMPL field is the level requested (the
@@ -185,6 +192,7 @@ attestation and are refused.
 | 7 | unavailable: sold out, over `--max-price`, rate limited, offer closed |
 | 8 | attestation failed |
 | 9 | attestation incomplete, or a local tool is missing (ssh, scp, voltage-verify) |
+| 10 | attestation verified with a limit: `--offline`, TCB and revocation not checked against Intel today (`--accept-offline-tcb` accepts it; local MCP server: `ATTESTATION_LIMITED`) |
 
 With `--json`, an error is also printed on stdout as
 `{"error": {"code", "message", "exit_code", ...}}`.

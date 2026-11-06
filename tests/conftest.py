@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import base64
+import functools
+import inspect
 import json
+from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import httpx
@@ -121,6 +124,38 @@ def api() -> FakeApi:
 def client(api: FakeApi) -> VoltageGPUClient:
     cfg = Config(api_key=TEST_KEY, base_url="https://api.test.voltagegpu.com/api", source="test")
     return VoltageGPUClient(cfg, transport=httpx.MockTransport(api))
+
+
+# The real bundle of tests/fixtures was made on 2026-10-09 (21:54 UTC, Intel collateral of the same day).
+# Offline, voltage-verify 0.3.0 refuses Intel collateral older than 30 days: the tests verify that bundle
+# as of the next day (`at`, taken by 0.2.4 and 0.3.0), so they pass on any date. The shipped code keeps
+# the verifier's own clock and limits.
+BUNDLE_DAY = datetime(2026, 10, 10, tzinfo=timezone.utc)
+# What voltage-verify 0.3.0 says an offline VERIFIED did not check (Report.limits).
+OFFLINE_LIMIT = "TCB and revocation from the bundle's Intel collateral, not checked against Intel today"
+
+
+def names_offline_limit() -> bool:
+    """voltage-verify 0.3.0 and later name the limit of an offline run (and take accept_offline_tcb); 0.2.x do not."""
+    from voltage_verify.verify import verify_bundle
+
+    return "accept_offline_tcb" in inspect.signature(verify_bundle).parameters
+
+
+@pytest.fixture
+def on_bundle_day(monkeypatch: pytest.MonkeyPatch) -> datetime:
+    """voltage-verify judges the fixture bundle as of BUNDLE_DAY: certificates, CRLs and collateral age."""
+    import voltage_verify.verify as vv
+
+    real = vv.verify_bundle
+
+    @functools.wraps(real)  # the signature seen by verify_gpu stays the real one
+    def verify_bundle(*args: Any, **kwargs: Any) -> Any:
+        kwargs.setdefault("at", BUNDLE_DAY)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(vv, "verify_bundle", verify_bundle)
+    return BUNDLE_DAY
 
 
 @pytest.fixture

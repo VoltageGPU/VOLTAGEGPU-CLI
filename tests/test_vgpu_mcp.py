@@ -14,7 +14,7 @@ import volt.cli.vgpu as vgpu_mod
 import volt.mcp.server as mcp_mod
 from volt.mcp.server import McpServer
 
-from .conftest import ADJECTIVE_STEM, TEST_KEY
+from .conftest import ADJECTIVE_STEM, OFFLINE_LIMIT, TEST_KEY
 from .test_vgpu_cli import SEVERAL_KEYS, SNAPSHOT, STANDARD_TIER, VM_LISTED, VM_TIERS, FakeRun, machines, vm_deploy
 
 INFERENCE_KEY = "vgpu_" + "c" * 40
@@ -162,6 +162,25 @@ def test_attest_refuses_a_machine_without_attestation(server, api) -> None:
                                           "ssh_command": "ssh root@198.51.100.9 -p 40400"}])
     result = call(server, "attest", {"name": "pod-9"})
     assert result["isError"] and "no tenant attestation" in result["content"][0]["text"]
+
+
+def test_attest_verified_with_a_limit_is_named_not_failed(server, monkeypatch) -> None:
+    # voltage-verify 0.3.0 offline: VERIFIED with a limit (exit 10), never reported as a failed attestation.
+    data = {"name": "wrk-1", "id": "wrk-1", "verified": True, "status": "VERIFIED", "tee": "Intel TDX", "challenge": "ab" * 32,
+            "failed": [], "limits": [OFFLINE_LIMIT]}
+    seen: Dict[str, Any] = {}
+
+    def fake_attest(client, ref, **kwargs):
+        seen.update(kwargs)
+        return data, 10
+
+    monkeypatch.setattr(vgpu_mod, "attest_machine", fake_attest)
+    result = call(server, "attest", {"name": "wrk-1", "offline": True})
+    error = payload(result)["error"]
+    assert result["isError"] and error["code"] == "ATTESTATION_LIMITED" and error["exit_code"] == 10
+    assert OFFLINE_LIMIT in error["message"] and "online" in error["message"] and "FAILED" not in error["message"]
+    assert error["result"]["status"] == "VERIFIED" and error["result"]["limits"] == [OFFLINE_LIMIT]
+    assert seen["offline"] is True
 
 
 def chat_api(seen: List[httpx.Request]):

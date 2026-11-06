@@ -222,6 +222,27 @@ def test_verify_runs_voltage_verify_in_process(monkeypatch):
     assert missing.exit_code == 2 and "pip install voltage-verify" in missing.output
 
 
+def test_verify_returns_the_exit_code_of_voltage_verify(monkeypatch):
+    # voltage-verify 0.3.0: 3 is VERIFIED with a limit named in the verdict (offline TCB); it comes back unchanged.
+    import types
+
+    import volt.cli.cmd_misc as misc
+
+    monkeypatch.setattr(misc.importlib.util, "find_spec", lambda name: object())
+    monkeypatch.setattr(misc.importlib, "import_module", lambda name: types.SimpleNamespace(main=lambda argv: 3))
+    assert run("verify", "bundle.json", "--offline").exit_code == 3
+
+
+def test_verify_help_gives_the_online_command_first():
+    from volt.cli.cmd_misc import verify_cmd
+
+    examples = [line.strip() for line in verify_cmd.help.splitlines() if line.strip().startswith("voltagegpu verify bundle.json")]
+    assert examples[0] == "voltagegpu verify bundle.json --challenge <hex> --gpus 1"
+    assert "--offline" in examples[1] and "--accept-offline-tcb" in examples[1] and "--challenge" in examples[1]
+    assert "--offline" not in examples[0]
+    assert "offline" not in verify_cmd.get_short_help_str(limit=200)  # the line of `voltagegpu --help`
+
+
 def test_verify_propagates_argparse_exits(monkeypatch):
     import types
 

@@ -4,7 +4,10 @@ The challenge is drawn HERE, on the user's machine, never in the VM: a VM that
 picked its own challenge could replay an old bundle. The archive is verified
 here too. ``verified`` is True only when every required check passed:
 
-    vm   (Intel TDX + NVIDIA GPU) ``voltage-verify`` on bundle.json, with the challenge we drew
+    vm   (Intel TDX + NVIDIA GPU) ``voltage-verify`` on bundle.json, with the challenge we drew.
+         Offline, voltage-verify 0.3.0 also names what a VERIFIED did not check (TCB and
+         revocation from the bundle's Intel collateral), kept in ``limits`` unless
+         ``accept_offline_tcb``; the result stays VERIFIED. 0.2.x names no limit.
     cpu  (AMD SEV-SNP) REPORT_DATA of report.bin equals our challenge, policy without
          debug, VMPL field equal to the level requested (SNP_VMPL, 0 by default; the
          script asks again at 1, saying so, when 0 is refused), and the AMD chain
@@ -21,6 +24,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import inspect
 import re
 import secrets
 import tarfile
@@ -61,6 +65,8 @@ class AttestResult:
     tee: str
     challenge: str
     failed: List[str] = field(default_factory=list)
+    # What a VERIFIED did not check, named by voltage-verify 0.3.0 (offline TCB); empty otherwise.
+    limits: List[str] = field(default_factory=list)
     checks: List[Dict[str, Any]] = field(default_factory=list)
     bundle_path: Optional[str] = None
     in_vm_chain_report: Optional[str] = None
@@ -163,8 +169,21 @@ def _result(tee: str, challenge: str, checks: List[Dict[str, Any]], **extra: Any
                         challenge=challenge, failed=failed, checks=checks, **extra)
 
 
-def verify_gpu(folder: Path, challenge: str, *, offline: bool = False) -> AttestResult:
-    """voltage-verify on bundle.json with OUR challenge (online: Intel PCS and NVIDIA keys are fetched)."""
+def _known(fn: Callable[..., Any], **options: Any) -> Dict[str, Any]:
+    """The keyword options the installed voltage-verify takes; the others are left out (0.2.x has no accept_offline_tcb)."""
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return {}
+    return {name: value for name, value in options.items() if name in params}
+
+
+def verify_gpu(folder: Path, challenge: str, *, offline: bool = False, accept_offline_tcb: bool = False) -> AttestResult:
+    """voltage-verify on bundle.json with OUR challenge (online: Intel PCS and NVIDIA keys are fetched).
+
+    ``accept_offline_tcb``: offline, accept that the TCB and revocation come from the bundle's Intel
+    collateral (voltage-verify 0.3.0 then names no limit). Passed only to a version that knows it.
+    """
     try:
         from voltage_verify.bundle import Bundle, BundleError
         from voltage_verify.verify import verify_bundle
@@ -179,10 +198,12 @@ def verify_gpu(folder: Path, challenge: str, *, offline: bool = False) -> Attest
     except (BundleError, OSError, ValueError) as exc:
         checks.append({"name": "bundle.format", "ok": False, "detail": f"unreadable bundle ({type(exc).__name__})"})
         return _result(TEE["vm"], challenge, checks, bundle_path=str(bundle_path))
-    report = verify_bundle(bundle, expected_challenge=challenge, online=not offline)
+    options = _known(verify_bundle, accept_offline_tcb=True) if accept_offline_tcb else {}
+    report = verify_bundle(bundle, expected_challenge=challenge, online=not offline, **options)
     checks += [{"name": c.name, "ok": c.ok, "detail": c.detail, "required": c.required} for c in report.checks]
     facts = {k: v for k, v in report.facts.items() if k in ("tdx", "nvidia", "commitment_sha256")}
-    return _result(TEE["vm"], challenge, checks, bundle_path=str(bundle_path), facts=facts)
+    limits = [str(limit) for limit in getattr(report, "limits", None) or []]  # Report.limits: 0.3.0 and later
+    return _result(TEE["vm"], challenge, checks, bundle_path=str(bundle_path), facts=facts, limits=limits)
 
 
 Runner = Callable[..., Any]

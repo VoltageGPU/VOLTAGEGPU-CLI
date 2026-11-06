@@ -1,5 +1,6 @@
 """vgpu attest, local side: challenge, embedded scripts, safe archive extraction and the two verifiers.
-The GPU bundle is a real one (RTX PRO 6000 Blackwell VM, 2026-10-09), verified offline."""
+The GPU bundle is a real one (RTX PRO 6000 Blackwell VM, 2026-10-09), verified offline as of the next day
+(fixture on_bundle_day), with voltage-verify 0.2.4 or 0.3.0."""
 
 from __future__ import annotations
 
@@ -7,12 +8,15 @@ import hashlib
 import io
 import tarfile
 from pathlib import Path
-from typing import List
+from types import SimpleNamespace
+from typing import Any, List
 
 import pytest
 
 from volt.sdk import attest
 from volt.sdk.attest import AttestError
+
+from .conftest import OFFLINE_LIMIT, names_offline_limit
 
 FIXTURES = Path(__file__).parent / "fixtures"
 GOOD_CHALLENGE = "627ba9c51d4719038e917c7431675b183ac576c819d712178dc8a100f4409a45"
@@ -86,31 +90,82 @@ def test_extract_refuses_path_escape_and_links(tmp_path: Path) -> None:
         attest.extract_archive(link, tmp_path / "out2")
 
 
-def test_gpu_bundle_with_our_challenge_is_verified(tmp_path: Path) -> None:
+def test_gpu_bundle_with_our_challenge_is_verified(tmp_path: Path, on_bundle_day) -> None:
     out = attest.extract_archive(_gpu_archive(tmp_path), tmp_path / "out")
     result = attest.verify_gpu(out, GOOD_CHALLENGE, offline=True)
     assert result.verified and result.status == "VERIFIED" and result.failed == []
+    # voltage-verify 0.3.0 names what an offline run did not check; the status stays VERIFIED. 0.2.x: no limit.
+    assert result.limits == ([OFFLINE_LIMIT] if names_offline_limit() else [])
+    assert result.to_dict()["limits"] == result.limits
 
 
-def test_gpu_bundle_with_another_challenge_fails(tmp_path: Path) -> None:
+def test_gpu_offline_limit_is_accepted_on_request(tmp_path: Path, on_bundle_day) -> None:
+    out = attest.extract_archive(_gpu_archive(tmp_path), tmp_path / "out")
+    result = attest.verify_gpu(out, GOOD_CHALLENGE, offline=True, accept_offline_tcb=True)
+    assert result.verified and result.status == "VERIFIED" and result.limits == []
+
+
+def test_gpu_bundle_with_another_challenge_fails(tmp_path: Path, on_bundle_day) -> None:
     out = attest.extract_archive(_gpu_archive(tmp_path), tmp_path / "out")
     result = attest.verify_gpu(out, "00" * 32, offline=True)
-    assert not result.verified and "manifest.challenge" in result.failed
+    assert not result.verified and result.failed == ["manifest.challenge"]
 
 
-def test_gpu_bundle_with_a_modified_byte_fails(tmp_path: Path) -> None:
+def test_gpu_bundle_with_a_modified_byte_fails(tmp_path: Path, on_bundle_day) -> None:
     raw = bytearray((FIXTURES / "bundle.json").read_bytes())
     i = raw.index(b'"quote_b64"') + 400
     raw[i] = ord("A") if raw[i] != ord("A") else ord("B")
     out = attest.extract_archive(_gpu_archive(tmp_path, bytes(raw)), tmp_path / "out")
-    assert not attest.verify_gpu(out, GOOD_CHALLENGE, offline=True).verified
+    result = attest.verify_gpu(out, GOOD_CHALLENGE, offline=True)
+    assert not result.verified and "tdx.collateral_fresh" not in result.failed  # the byte, not the date
 
 
-def test_gpu_checksum_mismatch_fails(tmp_path: Path) -> None:
+def test_gpu_checksum_mismatch_fails(tmp_path: Path, on_bundle_day) -> None:
     out = attest.extract_archive(_gpu_archive(tmp_path), tmp_path / "out")
     (out / "manifest.json").write_bytes(b"{}")
     result = attest.verify_gpu(out, GOOD_CHALLENGE, offline=True)
-    assert not result.verified and "sha256sums" in result.failed
+    assert not result.verified and result.failed == ["sha256sums"]
+
+
+def _fake_verifier(monkeypatch: pytest.MonkeyPatch, report: Any, *, knows_accept: bool) -> List[dict]:
+    """voltage-verify's verify_bundle with the signature of 0.3.0 (accept_offline_tcb) or of 0.2.x (without)."""
+    seen: List[dict] = []
+    if knows_accept:
+        def verify_bundle(bundle, *, expected_challenge=None, online=True, accept_offline_tcb=False):
+            seen.append({"online": online, "accept_offline_tcb": accept_offline_tcb})
+            return report
+    else:
+        def verify_bundle(bundle, *, expected_challenge=None, online=True):
+            seen.append({"online": online})
+            return report
+    monkeypatch.setattr("voltage_verify.verify.verify_bundle", verify_bundle)
+    return seen
+
+
+def test_accept_offline_tcb_is_passed_to_a_verifier_that_knows_it(tmp_path: Path, monkeypatch) -> None:
+    out = attest.extract_archive(_gpu_archive(tmp_path), tmp_path / "out")
+    seen = _fake_verifier(monkeypatch, SimpleNamespace(checks=[], facts={}, limits=[]), knows_accept=True)
+    attest.verify_gpu(out, GOOD_CHALLENGE, offline=True, accept_offline_tcb=True)
+    attest.verify_gpu(out, GOOD_CHALLENGE, offline=True)
+    assert seen == [{"online": False, "accept_offline_tcb": True}, {"online": False, "accept_offline_tcb": False}]
+
+
+def test_a_verifier_without_limits_is_called_as_before(tmp_path: Path, monkeypatch) -> None:
+    # voltage-verify 0.2.x: no accept_offline_tcb, no Report.limits. The option is not passed, nothing changes.
+    out = attest.extract_archive(_gpu_archive(tmp_path), tmp_path / "out")
+    seen = _fake_verifier(monkeypatch, SimpleNamespace(checks=[], facts={}), knows_accept=False)
+    result = attest.verify_gpu(out, GOOD_CHALLENGE, offline=True, accept_offline_tcb=True)
+    assert seen == [{"online": False}]
+    assert result.verified and result.status == "VERIFIED" and result.limits == []
+
+
+def test_limits_never_turn_a_failed_check_into_a_pass(tmp_path: Path, monkeypatch) -> None:
+    out = attest.extract_archive(_gpu_archive(tmp_path), tmp_path / "out")
+    failed = SimpleNamespace(name="tdx.tcb", ok=False, detail="platform TCB OutOfDate", required=True)
+    _fake_verifier(monkeypatch, SimpleNamespace(checks=[failed], facts={}, limits=[OFFLINE_LIMIT]), knows_accept=True)
+    result = attest.verify_gpu(out, GOOD_CHALLENGE, offline=True)
+    assert not result.verified and result.status == "NOT_VERIFIED" and result.failed == ["tdx.tcb"]
+    assert result.limits == [OFFLINE_LIMIT]
 
 
 # ------------------------------------------------------------------ CPU (AMD SEV-SNP)

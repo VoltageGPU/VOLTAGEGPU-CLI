@@ -3,9 +3,12 @@ attest, whoami, and the documented exit codes. No network, no ssh binary."""
 
 from __future__ import annotations
 
+import hashlib
 import json
+import tarfile
 from pathlib import Path
-from typing import Any, List
+from types import SimpleNamespace
+from typing import Any, Callable, List
 
 import httpx
 import pytest
@@ -13,7 +16,7 @@ import pytest
 import volt.cli.vgpu as vgpu_mod
 from volt.cli.vgpu import main
 
-from .conftest import TEST_KEY
+from .conftest import OFFLINE_LIMIT, TEST_KEY, names_offline_limit
 
 VM_TIERS = {"tiers": [
     {"resourceName": "rtx6000b-small", "displayName": "RTX PRO 6000 Small", "kind": "gpu", "tee": "Intel TDX", "gpuType": "RTX6000B",
@@ -318,16 +321,15 @@ def test_attest_refuses_a_machine_without_attestation(api, capsys) -> None:
     assert code == 2 and "no tenant attestation" in err
 
 
-def test_attest_gpu_end_to_end_with_a_real_bundle(api, capsys, monkeypatch, tmp_path) -> None:
-    import tarfile
+GOOD = "627ba9c51d4719038e917c7431675b183ac576c819d712178dc8a100f4409a45"  # the challenge of the fixture bundle
+
+
+def scp_real_bundle(tmp_path: Path) -> Callable[[List[str]], None]:
+    """FakeRun hook: `scp` writes the archive of the real bundle of tests/fixtures (2026-10-09)."""
     fixtures = Path(__file__).parent / "fixtures"
-    api.on("GET", "/api/volt/pods", body=[VM_LISTED])
-    good = "627ba9c51d4719038e917c7431675b183ac576c819d712178dc8a100f4409a45"
-    monkeypatch.setattr(vgpu_mod.attest, "new_challenge", lambda kind: good)
 
     def on_call(argv: List[str]) -> None:
         if argv[0] == "scp":
-            import hashlib
             files = {n: (fixtures / n).read_bytes() for n in ("manifest.json", "bundle.json")}
             sums = "".join(f"{hashlib.sha256(d).hexdigest()}  {n}\n" for n, d in files.items()).encode()
             src = tmp_path / "src"
@@ -338,37 +340,91 @@ def test_attest_gpu_end_to_end_with_a_real_bundle(api, capsys, monkeypatch, tmp_
                 for n in ("manifest.json", "bundle.json", "SHA256SUMS"):
                     tar.add(src / n, arcname=n)
 
-    fake = FakeRun(on_call=on_call)
+    return on_call
+
+
+def test_attest_gpu_end_to_end_with_a_real_bundle(api, capsys, monkeypatch, tmp_path, on_bundle_day) -> None:
+    api.on("GET", "/api/volt/pods", body=[VM_LISTED])
+    monkeypatch.setattr(vgpu_mod.attest, "new_challenge", lambda kind: GOOD)
+    fake = FakeRun(on_call=scp_real_bundle(tmp_path))
     monkeypatch.setattr(vgpu_mod, "_run", fake)
-    code, out, _ = run(capsys, "attest", "wrk-1", "--offline", "--out", str(tmp_path / "proof"), "--json")
+    code, out, _ = run(capsys, "attest", "wrk-1", "--offline", "--accept-offline-tcb", "--out", str(tmp_path / "proof"), "--json")
     data = json.loads(out)
-    assert code == 0 and data["verified"] is True and data["challenge"] == good and data["tee"] == "Intel TDX"
-    assert fake.calls[0][-1] == f"CHALLENGE={good} bash -s"
+    assert code == 0 and data["verified"] is True and data["challenge"] == GOOD and data["tee"] == "Intel TDX"
+    assert data["limits"] == []
+    assert fake.calls[0][-1] == f"CHALLENGE={GOOD} bash -s"
     assert fake.inputs[0].startswith(b"#!/usr/bin/env bash")  # the embedded script goes on stdin
     assert fake.calls[1][-2] == "ubuntu@203.0.113.7:/tmp/proofs.tgz"
 
 
-def test_attest_wrong_challenge_is_exit_8(api, capsys, monkeypatch, tmp_path) -> None:
-    import tarfile
-    fixtures = Path(__file__).parent / "fixtures"
+def test_attest_gpu_offline_names_its_limit_and_exits_10(api, capsys, monkeypatch, tmp_path, on_bundle_day) -> None:
+    # voltage-verify 0.3.0: offline, VERIFIED with a limit, exit 10 like its own 3. 0.2.x: no limit, exit 0 as before.
     api.on("GET", "/api/volt/pods", body=[VM_LISTED])
+    monkeypatch.setattr(vgpu_mod.attest, "new_challenge", lambda kind: GOOD)
+    monkeypatch.setattr(vgpu_mod, "_run", FakeRun(on_call=scp_real_bundle(tmp_path)))
+    limited = names_offline_limit()
+    code, out, _ = run(capsys, "attest", "wrk-1", "--offline", "--out", str(tmp_path / "json"), "--json")
+    data = json.loads(out)
+    assert data["status"] == "VERIFIED" and data["verified"] is True and data["failed"] == []
+    assert (code, data["limits"]) == ((10, [OFFLINE_LIMIT]) if limited else (0, []))
+    code, out, _ = run(capsys, "attest", "wrk-1", "--offline", "--out", str(tmp_path / "human"))
+    assert code == (10 if limited else 0) and out.startswith(f"VERIFIED: Intel TDX + NVIDIA GPU, challenge {GOOD[:16]}...")
+    assert (OFFLINE_LIMIT in out and "--accept-offline-tcb" in out) is limited
 
-    def on_call(argv: List[str]) -> None:
-        if argv[0] == "scp":
-            import hashlib
-            files = {n: (fixtures / n).read_bytes() for n in ("manifest.json", "bundle.json")}
-            sums = "".join(f"{hashlib.sha256(d).hexdigest()}  {n}\n" for n, d in files.items()).encode()
-            src = tmp_path / "src"
-            src.mkdir(exist_ok=True)
-            for n, d in {**files, "SHA256SUMS": sums}.items():
-                (src / n).write_bytes(d)
-            with tarfile.open(argv[-1], "w:gz") as tar:
-                for n in ("manifest.json", "bundle.json", "SHA256SUMS"):
-                    tar.add(src / n, arcname=n)
 
-    monkeypatch.setattr(vgpu_mod, "_run", FakeRun(on_call=on_call))
+def test_attest_wrong_challenge_is_exit_8(api, capsys, monkeypatch, tmp_path, on_bundle_day) -> None:
+    api.on("GET", "/api/volt/pods", body=[VM_LISTED])
+    monkeypatch.setattr(vgpu_mod, "_run", FakeRun(on_call=scp_real_bundle(tmp_path)))
     code, out, _ = run(capsys, "attest", "wrk-1", "--offline", "--out", str(tmp_path / "proof"), "--json")
-    assert code == 8 and json.loads(out)["verified"] is False
+    data = json.loads(out)
+    assert code == 8 and data["verified"] is False and data["failed"] == ["manifest.challenge"]
+
+
+def test_attest_exit_codes_with_a_verifier_that_names_limits(api, capsys, monkeypatch, tmp_path) -> None:
+    # Whatever voltage-verify is installed: 10 for VERIFIED with a limit, 0 once accepted or online, 8 kept for a failure.
+    api.on("GET", "/api/volt/pods", body=[VM_LISTED])
+    monkeypatch.setattr(vgpu_mod.attest, "new_challenge", lambda kind: GOOD)
+    monkeypatch.setattr(vgpu_mod, "_run", FakeRun(on_call=scp_real_bundle(tmp_path)))
+    failing: List[Any] = []
+
+    def verify_bundle(bundle, *, expected_challenge=None, online=True, accept_offline_tcb=False):
+        return SimpleNamespace(checks=failing, facts={}, limits=[] if online or accept_offline_tcb else [OFFLINE_LIMIT])
+
+    monkeypatch.setattr("voltage_verify.verify.verify_bundle", verify_bundle)
+    runs = iter(range(10))
+
+    def attest_(*args: str) -> tuple[int, str, str]:
+        return run(capsys, "attest", "wrk-1", "--out", str(tmp_path / f"p{next(runs)}"), *args)
+
+    assert attest_("--offline")[0] == 10
+    assert attest_("--offline", "--accept-offline-tcb")[0] == 0
+    assert attest_()[0] == 0
+    failing.append(SimpleNamespace(name="tdx.tcb", ok=False, detail="platform TCB OutOfDate", required=True))
+    code, out, _ = attest_("--offline")
+    assert code == 8 and out.startswith("NOT_VERIFIED: Intel TDX, challenge") and "limit" not in out
+
+
+def test_attest_passes_accept_offline_tcb_and_names_the_limit(api, capsys, monkeypatch) -> None:
+    data = {"name": "job1", "id": "wrk-1", "verified": True, "status": "VERIFIED", "tee": "Intel TDX", "challenge": "ab" * 32,
+            "failed": [], "limits": [OFFLINE_LIMIT], "checks": [{"name": "nvidia.policy", "ok": True}]}
+    seen: dict = {}
+
+    def fake_attest(client, ref, **kwargs):
+        seen.update(kwargs)
+        return data, 10
+
+    monkeypatch.setattr(vgpu_mod, "attest_machine", fake_attest)
+    code, out, _ = run(capsys, "attest", "job1", "--offline")
+    assert code == 10 and seen["offline"] is True and seen["accept_offline_tcb"] is False
+    assert out.startswith("VERIFIED: Intel TDX + NVIDIA GPU, challenge") and f"(limit: {OFFLINE_LIMIT};" in out
+    assert run(capsys, "attest", "job1", "--offline", "--accept-offline-tcb")[0] == 10  # the code is attest_machine's
+    assert seen["accept_offline_tcb"] is True
+
+
+def test_attest_help_names_the_offline_limit(capsys) -> None:
+    code, out, _ = run(capsys, "attest", "--help")
+    text = " ".join(out.split())
+    assert code == 0 and "--accept-offline-tcb" in text and "exit 10" in text
 
 
 def test_attest_script_failure_in_the_vm_is_exit_8(api, capsys, monkeypatch, tmp_path) -> None:
@@ -393,7 +449,8 @@ def test_whoami_masks_the_key(api, capsys) -> None:
 def test_exit_codes_are_documented() -> None:
     assert vgpu_mod.EXIT_CODES == {0: "ok", 1: "error", 2: "usage", 3: "api key missing, malformed or refused", 4: "api key scope missing",
                                    5: "not found", 6: "balance or api key budget exceeded (402)", 7: "unavailable, sold out or over --max-price",
-                                   8: "attestation failed", 9: "attestation incomplete or local tool missing"}
+                                   8: "attestation failed", 9: "attestation incomplete or local tool missing",
+                                   10: "attestation verified with a limit (offline TCB)"}
 
 
 def test_attest_cpu_in_vm_exit_code_is_named(api, capsys, monkeypatch, tmp_path) -> None:

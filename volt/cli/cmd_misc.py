@@ -15,7 +15,7 @@ VERIFY_SUBCOMMANDS = ("manifest", "attest", "verify", "quote", "inspect", "selft
 
 
 def verify_argv(args: Sequence[str]) -> List[str]:
-    """`voltagegpu verify bundle.json --offline` -> voltage-verify's `verify bundle.json --offline`.
+    """`voltagegpu verify bundle.json --challenge HEX` -> voltage-verify's `verify bundle.json --challenge HEX`.
 
     Any voltage-verify subcommand (manifest, attest, quote, ...) passes through
     unchanged; with no argument, voltage-verify prints its own help.
@@ -44,15 +44,18 @@ def run_voltage_verify(argv: List[str]) -> int:
 @click.command("verify", context_settings={"ignore_unknown_options": True, "allow_extra_args": True, "help_option_names": []})
 @click.argument("args", nargs=-1, type=click.UNPROCESSED)
 def verify_cmd(args: Tuple[str, ...]) -> None:
-    """Verify a Confidential VM attestation bundle offline (runs voltage-verify).
+    """Verify a Confidential VM attestation bundle (runs voltage-verify).
 
     \b
     Examples:
-      voltagegpu verify bundle.json --offline
       voltagegpu verify bundle.json --challenge <hex> --gpus 1
+      voltagegpu verify bundle.json --challenge <hex> --offline --accept-offline-tcb
       voltagegpu verify quote quote.bin
       voltagegpu verify --help        # voltage-verify's own help
     \b
+    Online, the TCB is checked against Intel's collateral of today. --offline uses the
+    collateral inside the bundle: exit code 3 (verified with that limit) unless
+    --accept-offline-tcb (voltage-verify 0.3.0 or later).
     Needs: pip install voltage-verify   (or: pip install "voltagegpu-cli[verify]")
     """
     if importlib.util.find_spec("voltage_verify") is None:
