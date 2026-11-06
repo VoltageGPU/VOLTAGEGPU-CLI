@@ -4,10 +4,10 @@ All notable changes to `voltagegpu-cli` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [2.0.3] - unreleased
+## [2.0.3] - 2026-11-06
 
-For voltage-verify 0.3.0, whose offline verdict names what it did not check. To be published after
-voltage-verify 0.3.0: the `verify` extra requires it.
+For voltage-verify 0.3.0, published the same day, whose offline verdict names what it did not
+check; the `verify` extra requires it.
 
 ### Changed
 - `vgpu attest --offline` with voltage-verify 0.3.0: the TCB and revocation come from the bundle's
