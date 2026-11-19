@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "voltagegpu-cli"
-version = "2.0.3"
+version = "2.0.4"
 description = "VoltageGPU CLI and Python SDK: Confidential VMs (Intel TDX), Confidential CPU (AMD SEV-SNP), standard GPU pods, dedicated machines and sandboxes, with the vgpu command for scripts and AI agents."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -53,6 +53,7 @@ dev = ["pytest>=8", "pytest-cov>=5", "ruff>=0.6", "build>=1.2", "twine>=5"]
 voltagegpu = "volt.cli.main:main"
 volt = "volt.cli.main:main"
 vgpu = "volt.cli.vgpu:main"
+voltagegpu-cli = "volt.cli.vgpu:main"
 
 [project.urls]
 Homepage = "https://voltagegpu.com"

@@ -72,3 +72,19 @@ def test_cli_strings_are_ascii():
 
 def test_python_version_supported():
     assert sys.version_info >= (3, 10)
+
+
+MCP_SERVER_NAME = "io.github.VoltageGPU/voltagegpu-cli"
+
+
+def test_package_named_script_starts_the_same_program_as_vgpu():
+    """MCP clients run `uvx voltagegpu-cli mcp`: uvx needs an executable named after the package."""
+    tomllib = pytest.importorskip("tomllib")  # Python 3.11 or newer
+    scripts = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["scripts"]
+    assert scripts["voltagegpu-cli"] == scripts["vgpu"] == "volt.cli.vgpu:main"
+
+
+def test_readme_carries_the_mcp_registry_ownership_mark():
+    """The MCP registry reads the PyPI description for this exact line before it accepts the package."""
+    lines = [line.strip() for line in (ROOT / "README.md").read_text(encoding="utf-8").splitlines()]
+    assert f"<!-- mcp-name: {MCP_SERVER_NAME} -->" in lines

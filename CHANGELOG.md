@@ -4,6 +4,17 @@ All notable changes to `voltagegpu-cli` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [2.0.4] - 2026-11-19
+
+For MCP clients that start a server from its package name. No change to the commands or to the
+MCP tools.
+
+### Added
+- A `voltagegpu-cli` executable, the same entry point as `vgpu`, so `uvx voltagegpu-cli mcp`
+  starts the local MCP server.
+- The README carries the `mcp-name` line that the MCP registry reads on PyPI to verify who owns
+  the package.
+
 ## [2.0.3] - 2026-11-06
 
 For voltage-verify 0.3.0, published the same day, whose offline verdict names what it did not

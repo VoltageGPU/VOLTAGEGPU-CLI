@@ -199,6 +199,8 @@ With `--json`, an error is also printed on stdout as
 
 ### Local MCP server
 
+<!-- mcp-name: io.github.VoltageGPU/voltagegpu-cli -->
+
 `vgpu mcp` serves the tools `ls`, `up`, `ps`, `exec`, `scp`, `rm`, `attest`,
 `inference` and `whoami` over stdio. It runs on your machine because `exec`,
 `scp` and `attest` use your SSH private key, which never leaves it. Same
@@ -213,6 +215,10 @@ which takes the `volt_` key from `VOLT_API_KEY`.
 ```bash
 claude mcp add voltagegpu -e VOLT_API_KEY=volt_... -- vgpu mcp    # Claude Code
 ```
+
+A client that starts servers from the package name runs the same program with
+`uvx voltagegpu-cli mcp`: the package installs a `voltagegpu-cli` executable,
+the same entry point as `vgpu`.
 
 ```toml
 # Codex: ~/.codex/config.toml
