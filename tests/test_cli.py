@@ -153,6 +153,21 @@ def test_ssh_opens_a_confidential_vm_with_the_key_of_the_site(cli_env, monkeypat
     assert run("ssh", VM_POD["id"], "--print").output.strip() == "ssh -p 30022 -i ~/.ssh/voltagegpu_ed25519 ubuntu@203.0.113.7"
 
 
+def test_ssh_print_shows_the_keys_that_ssh_gets(cli_env, monkeypatch, tmp_path):
+    cli_env.on("GET", "/api/volt/pods", body=[STANDARD_POD])  # the API names no key for a standard pod
+    (tmp_path / ".ssh").mkdir()
+    for name in ("voltagegpu_ed25519", "id_ed25519"):
+        (tmp_path / ".ssh" / name).write_text("key")
+    calls = []
+    monkeypatch.setattr(pods_mod.ssh_lookup, "find_ssh_binary", lambda: "/usr/bin/ssh")
+    monkeypatch.setattr(pods_mod.subprocess, "call", lambda argv, **kw: calls.append(argv) or 0)
+    assert run("ssh", STANDARD_POD["id"]).exit_code == 0
+    assert calls[0][3:7] == [part for name in ("voltagegpu_ed25519", "id_ed25519") for part in ("-i", str(tmp_path / ".ssh" / name))]
+    # ~ and not the full path: every shell passes it on, cmd.exe and PowerShell included, and ssh expands it.
+    assert run("ssh", STANDARD_POD["id"], "--print").output.strip() == (
+        "ssh -p 40400 -i ~/.ssh/voltagegpu_ed25519 -i ~/.ssh/id_ed25519 root@147.135.114.178")
+
+
 def test_pods_wait_returns_as_soon_as_the_vm_is_ready(cli_env):
     cli_env.on("GET", "/api/volt/pods", body=[VM_POD])
     result = run("pods", "wait", VM_POD["id"], "--json")

@@ -71,6 +71,7 @@ class Instance:
     ssh: Optional[str] = None
     confidential: bool = False
     hard_stop_at: Optional[str] = None
+    ssh_command_rejected: bool = False  # the API sent an SSH command that this version does not accept
 
     @property
     def target(self) -> Optional[SshTarget]:
@@ -107,7 +108,8 @@ def _from_pod(raw: Mapping[str, Any]) -> Optional[Instance]:
         kind = "baremetal"
     else:
         kind = "cpu" if (resource or "").startswith("cpu-") else "vm"
-    ssh = _safe_ssh(raw.get("ssh_command"))
+    raw_ssh = _str(raw.get("ssh_command"))
+    ssh = _safe_ssh(raw_ssh)
     ready = raw.get("ssh_ready")
     return Instance(
         id=str(raw.get("id") or ""),
@@ -119,14 +121,16 @@ def _from_pod(raw: Mapping[str, Any]) -> Optional[Instance]:
         ssh=ssh,
         confidential=kind in ("vm", "cpu"),
         hard_stop_at=_str(raw.get("hardstop_at")),
+        ssh_command_rejected=bool(raw_ssh) and ssh is None,
     )
 
 
 def _from_sandbox(raw: Mapping[str, Any]) -> Instance:
-    ssh = _safe_ssh(raw.get("sshCommand"))
+    raw_ssh = _str(raw.get("sshCommand"))
+    ssh = _safe_ssh(raw_ssh)
     return Instance(id=str(raw.get("id") or ""), kind="sandbox", status=_str(raw.get("status")) or "unknown",
                     name=_str(raw.get("name")), tier=_str(raw.get("templateName")), hourly_price=_num(raw.get("pricePerHour")),
-                    ssh_ready=bool(ssh), ssh=ssh)
+                    ssh_ready=bool(ssh), ssh=ssh, ssh_command_rejected=bool(raw_ssh) and ssh is None)
 
 
 def list_instances(client: Any, names: Optional[NameStore] = None) -> List[Instance]:

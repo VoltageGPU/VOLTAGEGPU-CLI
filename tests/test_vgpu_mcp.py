@@ -15,7 +15,7 @@ import volt.mcp.server as mcp_mod
 from volt.mcp.server import McpServer
 
 from .conftest import ADJECTIVE_STEM, OFFLINE_LIMIT, TEST_KEY
-from .test_vgpu_cli import SEVERAL_KEYS, SNAPSHOT, STANDARD_TIER, VM_LISTED, VM_TIERS, FakeRun, machines, vm_deploy
+from .test_vgpu_cli import REFUSED, SEVERAL_KEYS, SNAPSHOT, STANDARD_TIER, VM_LISTED, VM_TIERS, FakeRun, machines, vm_deploy
 
 INFERENCE_KEY = "vgpu_" + "c" * 40
 
@@ -93,6 +93,16 @@ def test_up_deploys_with_the_product_ttl(server, api) -> None:
     assert not result.get("isError") and data["id"] == "wrk-1" and data["ssh_ready"] is True
     assert api.json_of("POST", "/api/confidential/vm/deploy")["hardstop_hours"] == 2.0
     assert "s3cret-pass" not in json.dumps(result)
+
+
+def test_up_stops_waiting_when_the_ssh_command_is_refused(server, api) -> None:
+    api.on("POST", "/api/confidential/vm/deploy", handler=vm_deploy)
+    api.on("GET", "/api/volt/pods", body=[REFUSED])
+    data = payload(call(server, "up", {"tier": "rtx6000b-small", "name": "a1", "ttl": "2h", "max_hourly_price": 5}))
+    assert data["id"] == "wrk-1" and data["ssh_ready"] is False and "pip install -U voltagegpu-cli" in data["note"]
+    assert len(api.sent("GET", "/api/volt/pods")) == 1
+    err = payload(call(server, "exec", {"name": "wrk-1", "command": "true"}))["error"]
+    assert err["code"] == "SSH_COMMAND_REJECTED" and err["exit_code"] == 1
 
 
 def test_up_budget_exceeded_says_stop(server, api) -> None:

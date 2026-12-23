@@ -78,11 +78,19 @@ def test_display_is_shell_quoted():
 
 @pytest.mark.parametrize(
     "path",
-    ["/etc/shadow", "../id_rsa", "~/.ssh/../secret", "~/.ssh/.hidden", "~/key", "C:/Users/me/key", "//evil.example/share/key", "'~/.ssh/a b'"],
+    ["/etc/shadow", "../id_rsa", "~/.ssh/../secret", "~/.ssh/voltagegpu/../id_rsa", "~/.ssh/.hidden", "~/.ssh/id_ed25519",
+     "~/voltagegpu_ed25519", "C:/Users/me/voltagegpu_ed25519", "//evil.example/share/voltagegpu_ed25519", "'~/.ssh/voltagegpu key'"],
 )
 def test_a_key_file_of_another_form_is_dropped_and_the_machine_still_opens(path):
     # The file comes from the network and is only a hint: the address decides, and ssh falls back on its own keys.
     assert parse_ssh_command(f"ssh -i {path} ubuntu@203.0.113.7 -p 30022") == SshTarget("ubuntu", "203.0.113.7", 30022)
+
+
+def test_an_answer_cannot_make_ssh_offer_another_key_of_the_user(tmp_path):
+    # ~/.ssh also holds the keys of other services: only a file named after this site is taken from the API.
+    target = parse_ssh_command("ssh -i ~/.ssh/github_prod root@203.0.113.9")
+    assert [Path(k).name for k in target.identities(None, _home(tmp_path, "github_prod", "voltagegpu_ed25519"))] == ["voltagegpu_ed25519"]
+    assert "github_prod" not in target.display()
 
 
 def test_the_command_shown_keeps_the_key_file_and_reads_back():

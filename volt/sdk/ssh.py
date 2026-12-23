@@ -3,7 +3,7 @@
 The command string comes from the network. Handing it to a shell, or passing
 its tokens straight to ``ssh``, would let a tampered answer run code on the
 user's machine (``-o ProxyCommand=...``, ``-o LocalCommand=...``, ``$(...)``).
-So it is parsed into user, host, port and the name of a key file in ~/.ssh, each
+So it is parsed into user, host, port and the name of this site's key file, each
 checked against a strict pattern, and the argv is rebuilt from those values only.
 """
 
@@ -19,11 +19,17 @@ from typing import List, Optional, Sequence
 _USER_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$")
 _HOST_RE = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$")
 _IPV6_RE = re.compile(r"^\[?[0-9A-Fa-f:]{2,39}\]?$")
-_KEY_FILE_RE = re.compile(r"^~/\.ssh/[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$")
+# Only a file named after this site: ~/.ssh also holds the user's keys for other services.
+_KEY_FILE_RE = re.compile(r"^~/\.ssh/voltagegpu[A-Za-z0-9._-]{0,54}$")
 # The file names voltagegpu.com gives to a key made there. ssh tries neither by itself.
 _SITE_KEYS = ("voltagegpu_ed25519", "voltagegpu_rsa")
 # What ssh tries when it is given no -i. The first -i switches them off.
 _DEFAULT_KEYS = ("id_rsa", "id_ecdsa", "id_ecdsa_sk", "id_ed25519", "id_ed25519_sk")
+
+
+# Said when parse_ssh_command refuses the API's command. An old version is the likely cause: up to 2.0.4 none said so.
+REJECTED_SSH = ("The API returned an SSH command that this version does not accept, so it is not shown or run. "
+                "Update voltagegpu-cli (pip install -U voltagegpu-cli); if it comes back, write to contact@voltagegpu.com.")
 
 
 class UnsafeSshCommand(ValueError):
@@ -51,12 +57,13 @@ class SshTarget:
         if chosen:
             return [chosen]
         folder = os.path.join(str(home) if home else os.path.expanduser("~"), ".ssh")
-        named = [self.key_file.rpartition("/")[2]] if self.key_file else []
+        return [os.path.join(folder, name) for name in self._key_names(folder)]
 
+    def _key_names(self, folder: str) -> List[str]:
         def present(names: Sequence[str]) -> List[str]:
-            return [path for path in (os.path.join(folder, name) for name in names) if os.path.isfile(path)]
+            return [name for name in names if os.path.isfile(os.path.join(folder, name))]
 
-        site = present([*named, *_SITE_KEYS])
+        site = present([*([self.key_file.rpartition("/")[2]] if self.key_file else []), *_SITE_KEYS])
         return list(dict.fromkeys(site + present(_DEFAULT_KEYS))) if site else []
 
     def argv(
@@ -80,11 +87,17 @@ class SshTarget:
         args += list(remote_command)
         return args
 
-    def display(self, identity_file: Optional[str] = None) -> str:
-        # key_file is already checked, and stays unquoted: a shell only expands a bare ~.
-        key = shlex.quote(identity_file) if identity_file else self.key_file
-        parts = ["ssh", "-p", str(self.port), *(["-i", key] if key else []), shlex.quote(self.destination)]
-        return " ".join(parts)
+    def display(self, identity_file: Optional[str] = None, local_keys: bool = False) -> str:
+        """The command as text, with the key file the API names or, with ``local_keys``, the ones ``argv`` finds here.
+
+        These names are checked and stay unquoted: a shell only expands a bare ~, and ssh expands it too.
+        """
+        keys = [shlex.quote(identity_file)] if identity_file else []
+        if not keys and local_keys:
+            keys = [f"~/.ssh/{name}" for name in self._key_names(os.path.join(os.path.expanduser("~"), ".ssh"))]
+        if not keys and self.key_file:
+            keys = [self.key_file]
+        return " ".join(["ssh", "-p", str(self.port), *(part for key in keys for part in ("-i", key)), shlex.quote(self.destination)])
 
 
 def _valid_host(host: str) -> bool:
@@ -94,7 +107,7 @@ def _valid_host(host: str) -> bool:
 def parse_ssh_command(command: str) -> SshTarget:
     """Parse ``ssh [-i FILE] [-p PORT] user@host``, options before or after, and nothing else.
 
-    FILE is a hint, not an address: anything but a plain file name in ``~/.ssh`` is dropped, and the machine still opens.
+    FILE is a hint, not an address: anything but a key file of this site in ``~/.ssh`` is dropped, and the machine still opens.
     """
     if not command or len(command) > 512:
         raise UnsafeSshCommand("empty or oversized SSH command")

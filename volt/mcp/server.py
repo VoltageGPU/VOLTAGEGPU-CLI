@@ -230,10 +230,7 @@ class McpServer:
             raise
         result.pop("_sudo_password", None)  # never handed to an agent
         names.put(name, {"id": result["id"], "kind": result["kind"], "tier": tier})
-        ready = None
-        if args.get("wait", True):
-            ready = ops._wait_ready_client(self._client, result["id"], 900)
-        result.update({"ssh": ready.ssh if ready else None, "ssh_ready": bool(ready), "status": ready.status if ready else "STARTING"})
+        result.update(ops._ssh_fields(ops._wait_ready_client(self._client, result["id"], 900) if args.get("wait", True) else None))
         return result
 
     def _ps(self, args: Mapping[str, Any]) -> Any:

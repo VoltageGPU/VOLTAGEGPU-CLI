@@ -14,13 +14,20 @@ For Confidential VMs, Confidential CPU tiers, dedicated machines and sandboxes. 
 - `voltagegpu ssh`, `pods wait` and `deploy --wait` no longer refuse these machines; `vgpu ps`,
   `exec`, `scp`, `attest` and the MCP server no longer say that they are not ready, and `vgpu up`
   returns when SSH answers instead of waiting 15 minutes.
+- An SSH command that the installed version does not accept is no longer called "not ready": every
+  command says to update. `vgpu up` then stops waiting at once (the machine is running and billed)
+  and its JSON has a `note`; `exec`, `scp` and `attest` exit with 1 and `SSH_COMMAND_REJECTED`, no
+  longer 7; `ps --json` has `ssh_command_rejected`.
+- `voltagegpu ssh --print` prints the keys that `voltagegpu ssh` uses.
 - A command shown by `pods show`, `pods wait` or `deploy --wait` stays on one line in a narrow
   terminal, so it can be pasted.
 
 ### Changed
-- Without `-i` or `VGPU_SSH_KEY`, a key made on voltagegpu.com is used when it is in `~/.ssh`
+- When you name no key, one made on voltagegpu.com is used if it is in `~/.ssh`
   (`voltagegpu_ed25519` or `voltagegpu_rsa`), then the keys `ssh` tries by itself. Without such a
-  file nothing changes: `ssh` decides alone.
+  file nothing changes: `ssh` decides alone. You name a key with `-i` or, for `vgpu` and the MCP
+  server, `VGPU_SSH_KEY`: it is then the only file given to `ssh`. Do so if a machine answers
+  "Too many authentication failures".
 
 ## [2.0.4] - 2026-11-19
 

@@ -270,6 +270,38 @@ def test_exec_runs_ssh_with_a_list_and_returns_the_remote_code(api, capsys, monk
     assert argv[0] == "ssh" and argv[-2:] == ["ubuntu@203.0.113.7", "nvidia-smi && echo $HOME"]
 
 
+# An option this version does not know. On 6 December 2026 it was -i: 2.0.4 said "not ready" and `up` waited 15 billed minutes.
+REFUSED = {**VM_LISTED, "ssh_command": "ssh -o NewOption=yes ubuntu@203.0.113.7 -p 30022"}
+
+
+def test_up_stops_waiting_when_the_ssh_command_is_refused(api, capsys) -> None:
+    api.on("POST", "/api/confidential/vm/deploy", handler=vm_deploy)
+    api.on("GET", "/api/volt/pods", body=[REFUSED])
+    args = ("up", "rtx6000b-small", "--ttl", "1h", "-y", "--name")
+    code, out, _ = run(capsys, *args, "train1", "--json")
+    data = json.loads(out)
+    assert code == 0 and data["id"] == "wrk-1" and data["ssh_ready"] is False and data["ssh"] is None and data["status"] == "RUNNING"
+    assert "pip install -U voltagegpu-cli" in data["note"] and "NewOption" not in out
+    assert len(api.sent("GET", "/api/volt/pods")) == 1  # waiting longer would not change the command, and is billed
+    human = run(capsys, *args, "train2")[1]
+    assert "pip install -U voltagegpu-cli" in human and "Not reachable yet" not in human
+
+
+def test_exec_and_ps_say_to_update_when_the_ssh_command_is_refused(api, capsys, monkeypatch) -> None:
+    api.on("GET", "/api/volt/pods", body=[REFUSED])
+    monkeypatch.setattr(vgpu_mod, "_run", lambda *a, **k: pytest.fail("ssh must not run"))
+    code, _, err = run(capsys, "exec", "wrk-1", "true")
+    assert code == 1 and "pip install -U voltagegpu-cli" in err and "not reachable" not in err
+    assert json.loads(run(capsys, "ps", "--json")[1])[0]["ssh_command_rejected"] is True
+    assert "update voltagegpu-cli" in run(capsys, "ps")[1]
+
+
+def test_a_refused_sandbox_command_is_said_too(api, capsys) -> None:
+    api.on("GET", "/api/volt/sandboxes", body={"sandboxes": [{**BOX_LISTED, "sshCommand": "ssh -J hop root@198.51.100.4"}]})
+    code, _, err = run(capsys, "exec", "b1", "true")
+    assert code == 1 and "pip install -U voltagegpu-cli" in err
+
+
 @pytest.mark.parametrize("command", [VM_SSH, "ssh -p 30022 ubuntu@203.0.113.7"])
 def test_both_forms_of_the_command_open_the_same_machine(api, capsys, monkeypatch, command) -> None:
     # With the key file named (since December 2026) and without it, as versions 1.3.0 to 2.0.4 receive it.

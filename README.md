@@ -35,7 +35,8 @@ voltagegpu ssh-keys list
 ```
 
 A key made on voltagegpu.com is already on your account. Save its private half as
-`~/.ssh/voltagegpu_ed25519`: the commands below find it there. For any other file, pass `-i FILE`.
+`~/.ssh/voltagegpu_ed25519` (macOS and Linux: then `chmod 600 ~/.ssh/voltagegpu_ed25519`, or ssh
+ignores it): the commands below find it there. For any other file, pass `-i FILE`.
 
 ## 2. Pick a machine
 
@@ -277,10 +278,12 @@ curl https://api.voltagegpu.com/api/volt/pods -H "X-API-Key: $VOLT_API_KEY"
   never followed and certificates are always verified.
 - The key is never printed. `~/.volt/config.ini` is created readable by you
   only, and `voltagegpu config` warns if its permissions are too open.
-- The SSH command returned by the API is parsed into user, host and port, only
-  that rebuilt form is ever shown, and ssh is started without a shell (and never
-  from the current directory), so a tampered answer cannot run a command on
-  your machine. Server text is printed literally, without terminal escapes.
+- The SSH command returned by the API is parsed into user, host, port and the
+  name of a key file of this site (`~/.ssh/voltagegpu...`, never another of your
+  keys), only that rebuilt form is ever shown, and ssh is started without a
+  shell (and never from the current directory), so a tampered answer cannot run
+  a command on your machine. Server text is printed literally, without terminal
+  escapes.
 - `ssh-keys add` refuses private keys.
 
 Report a vulnerability to contact@voltagegpu.com.

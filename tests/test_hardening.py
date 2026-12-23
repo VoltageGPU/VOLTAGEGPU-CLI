@@ -70,6 +70,8 @@ def test_tampered_ssh_command_is_never_displayed(cli_env):
     assert "ProxyCommand" not in shown.output and "rejected" in shown.output
     listed = run("pods", "list", "--json")
     assert "ProxyCommand" not in listed.output
+    human = run("pods", "list").output
+    assert "rejected" in human and "not yet" not in human  # waiting would not change it
     waited = run("pods", "wait", STANDARD_POD["id"], "--timeout", "10")
     assert waited.exit_code == 1 and "ProxyCommand" not in waited.output
 

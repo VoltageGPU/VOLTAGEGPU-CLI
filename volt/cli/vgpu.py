@@ -32,7 +32,7 @@ from ..sdk.config import API_KEYS_PAGE
 from ..sdk.errors import ApiError, ConfigError, scrub
 from ..sdk.fleet import Instance, NameStore, check_name, deploy, list_instances, release, resolve
 from ..sdk.remote import RemotePathError, detached_command, exec_argv, scp_argv
-from ..sdk.ssh import find_ssh_binary
+from ..sdk.ssh import REJECTED_SSH, find_ssh_binary
 from ..sdk.ttl import KINDS, TtlError, parse_ttl, plan_ttl
 from .main import configure_stream
 from .state import AppState
@@ -127,6 +127,8 @@ def _find(ctx: click.Context, ref: str) -> Instance:
 
 
 def _reachable(inst: Instance):
+    if inst.ssh_command_rejected:
+        raise Fail(1, f"{inst.name or inst.id}: {REJECTED_SSH}", "SSH_COMMAND_REJECTED")
     target = inst.target
     if target is None:
         raise Fail(7, f"{inst.name or inst.id} is not reachable over SSH yet (status {inst.status}). Wait, then run `vgpu ps`.")
@@ -190,10 +192,19 @@ def ls_cmd(ctx: click.Context, kind: Optional[str], gpu: Optional[str], max_pric
 def _wait_ready_client(client: Any, pod_id: str, timeout: int) -> Optional[Instance]:
     for _ in range(max(1, timeout // 10)):
         inst = resolve(list_instances(client), pod_id)
-        if inst is not None and inst.target is not None:
-            return inst
+        if inst is not None and (inst.target is not None or inst.ssh_command_rejected):
+            return inst  # refused: the same command would come back, and the machine is billed meanwhile
         _sleep(10)
     return None
+
+
+def _ssh_fields(inst: Optional[Instance]) -> Dict[str, Any]:
+    """What ``up`` says of SSH once the wait is over (``None``: no wait, or not ready in time)."""
+    if inst is None:
+        return {"ssh": None, "ssh_ready": False, "status": "STARTING"}
+    if inst.ssh_command_rejected:
+        return {"ssh": None, "ssh_ready": False, "status": inst.status, "note": REJECTED_SSH}
+    return {"ssh": inst.ssh, "ssh_ready": True, "status": inst.status}
 
 
 @vgpu.command("up")
@@ -244,12 +255,12 @@ def up_cmd(ctx: click.Context, tier: str, name: str, ttl: str, kind: Optional[st
         raise
     secret = result.pop("_sudo_password", None)
     names.put(name, {"id": result["id"], "kind": result["kind"], "tier": tier, "created_at": datetime.now(timezone.utc).isoformat()})
-    ready = _wait_ready_client(client, result["id"], timeout) if wait else None
-    result.update({"ssh": ready.ssh if ready else None, "ssh_ready": bool(ready), "status": ready.status if ready else "STARTING"})
+    result.update(_ssh_fields(_wait_ready_client(client, result["id"], timeout) if wait else None))
     if show_secret and secret:
         result["sudo_password"] = secret
     human = (f"Started {name} ({result['id']}), {offer.kind} {tier}, {_money(result['hourly_price'])}, stops after {ttl}.\n"
-             + (f"SSH: {result['ssh']}" if ready else "Not reachable yet: `vgpu ps` shows when SSH is ready."))
+             + (f"SSH: {result['ssh']}" if result["ssh_ready"]
+                else result.get("note", "Not reachable yet: `vgpu ps` shows when SSH is ready.")))
     _emit(as_json, result, human)
 
 
@@ -261,7 +272,7 @@ def ps_cmd(ctx: click.Context, as_json: bool) -> None:
     rows = list_instances(_state(ctx).client())
     lines = [f"{'NAME':<20} {'ID':<38} {'KIND':<10} {'STATUS':<10} {'PRICE':>10}  SSH"]
     lines += [f"{(i.name or '-'):<20} {i.id:<38} {i.kind:<10} {i.status:<10} {_money(i.hourly_price):>10}  "
-              f"{i.ssh if i.ssh_ready else '-'}" for i in rows]
+              f"{i.ssh if i.ssh_ready else 'rejected: update voltagegpu-cli' if i.ssh_command_rejected else '-'}" for i in rows]
     _emit(as_json, [i.to_dict() for i in rows], "\n".join(lines) if rows else "No machine.")
 
 

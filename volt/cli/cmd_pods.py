@@ -9,12 +9,9 @@ import click
 
 from ..sdk import ssh as ssh_lookup
 from ..sdk.models import Pod
-from ..sdk.ssh import UnsafeSshCommand, parse_ssh_command
+from ..sdk.ssh import REJECTED_SSH, UnsafeSshCommand, parse_ssh_command
 from .output import console, echo_json, esc, fail, hint, info, is_interactive, money, status_style, styled, table
 from .state import AppState, pass_state
-
-REJECTED_SSH = ("The API returned an SSH command of an unexpected form, so it is not shown or run. "
-                "Contact contact@voltagegpu.com.")
 
 
 class AliasedGroup(click.Group):
@@ -55,7 +52,7 @@ def pods_list(state: AppState, as_json: bool) -> None:
         [
             (p.id, "confidential VM" if p.confidential else "standard", styled(p.provider_status or p.status, status_style(p.status)),
              f"{p.gpu_count}x {p.gpu_type}" if p.gpu_count and p.gpu_type else (p.resource_name or p.gpu_type),
-             money(p.hourly_price), "ready" if p.reachable else "not yet")
+             money(p.hourly_price), "ready" if p.reachable else "rejected: update" if p.ssh_command_rejected else "not yet")
             for p in pods
         ],
     )
@@ -64,7 +61,7 @@ def pods_list(state: AppState, as_json: bool) -> None:
 
 def _show(pod: Pod) -> None:
     status = f"[{status_style(pod.status)}]{esc(pod.status)}[/]" + (f" ({esc(pod.provider_status)})" if pod.provider_status else "")
-    ssh = "rejected (unexpected form from the API)" if pod.ssh_command_rejected else (pod.ssh_command if pod.reachable else "not ready yet")
+    ssh = "rejected: update voltagegpu-cli" if pod.ssh_command_rejected else (pod.ssh_command if pod.reachable else "not ready yet")
     rows = [
         ("Pod", esc(pod.id)),
         ("Type", "Confidential VM (Intel TDX)" if pod.confidential else "Standard pod (no enclave)"),
@@ -177,7 +174,7 @@ def ssh_cmd(state: AppState, pod_id: str, remote_command: Tuple[str, ...], ident
     except UnsafeSshCommand as exc:
         fail(f"Refusing to run the SSH command returned by the API ({exc}).")
     if print_only:
-        click.echo(target.display(identity))
+        click.echo(target.display(identity, local_keys=True))
         return
     binary = ssh_lookup.find_ssh_binary()  # PATH only, never the current directory
     if not binary:
