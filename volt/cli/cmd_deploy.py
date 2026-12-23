@@ -196,7 +196,7 @@ def deploy_confidential(state: AppState, tier: str, name: Optional[str], hardsto
     if not as_json:
         info(f"Confidential VM [bold]{esc(pod_name)}[/bold] on {esc(machine.id)} ({machine.gpu_count}x {esc(machine.gpu_type)}), "
              f"{money(machine.price_per_hour)}/hour")
-        hint("Every SSH key on your account is bound to the VM. We keep no key on it.")
+        hint("The SSH keys on your account (five at most) are bound to the VM. We keep no key on it.")
     _confirm_charge(machine.price_per_hour, yes)
     result = _deploy(lambda: client.deploy_confidential(tier, pod_name, hardstop_hours=hardstop_hours, ports=port_list))
     _check_price(machine.price_per_hour, result, result.pod_id)

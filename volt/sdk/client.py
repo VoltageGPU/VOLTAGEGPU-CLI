@@ -168,8 +168,8 @@ class VoltageGPUClient:
     ) -> DeployResult:
         """Deploy a Confidential VM (Intel TDX). Charges the first hour now.
 
-        Every SSH key on the account is bound to the VM at creation; a VM cannot
-        be given a key later, so add your key first.
+        The SSH keys on the account (five at most) are bound to the VM at creation;
+        a VM cannot be given a key later, so add your key first.
         """
         body: Dict[str, Any] = {"provider": CONFIDENTIAL, "name": name, "resource_name": tier}
         if hardstop_hours is not None:

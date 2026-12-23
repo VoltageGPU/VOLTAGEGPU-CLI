@@ -67,10 +67,11 @@ voltagegpu deploy confidential --tier rtx6000b-small --wait
 voltagegpu deploy confidential --tier h100-small --hardstop 4 --port 8000 --port 8443/tcp
 ```
 
-Every SSH key on your account is bound to the VM when it is created; a VM
-cannot be given a key afterwards, so add yours first. The sudo password is
-printed once and is not kept anywhere. The command also prints how to generate
-the attestation inside the VM.
+The SSH keys on your account, five at most, are bound to the VM when it is
+created; a VM cannot be given a key afterwards, so add yours first. You log in
+as `ubuntu` and `sudo` asks for no password. If the API returns a sudo password,
+it is printed once and kept nowhere. The command also prints how to generate the
+attestation inside the VM.
 
 ## 4. Connect, inspect, stop
 
