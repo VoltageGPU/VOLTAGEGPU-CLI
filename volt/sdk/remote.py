@@ -73,10 +73,10 @@ def _validate_local_path(path: str) -> str:
     return path
 
 
-def _with_option_args(base: List[str], identity: Optional[str], options: Sequence[str]) -> List[str]:
+def _with_option_args(base: List[str], identities: Sequence[str], options: Sequence[str]) -> List[str]:
     args = list(base)
-    if identity:
-        args += ["-i", _validate_local_path(identity)]
+    for key in identities:
+        args += ["-i", _validate_local_path(key)]
     for opt in options:
         args += ["-o", opt]
     return args
@@ -94,7 +94,7 @@ def exec_argv(
     """``ssh ... -- user@host COMMAND``: COMMAND is one argument, run by the remote shell."""
     if not command or "\x00" in command:
         raise ValueError("The remote command is empty.")
-    args = _with_option_args([ssh_bin, "-p", str(target.port)], identity, ssh_options(pod_id, home))
+    args = _with_option_args([ssh_bin, "-p", str(target.port)], target.identities(identity, home), ssh_options(pod_id, home))
     return args + ["--", target.destination, command]
 
 
@@ -129,7 +129,7 @@ def scp_argv(
     scp_bin: str = "scp",
 ) -> List[str]:
     """Download ``source`` (remote) to ``destination`` (local), or the reverse with ``upload``."""
-    args = _with_option_args([scp_bin, "-P", str(target.port)], identity, ssh_options(pod_id, home))
+    args = _with_option_args([scp_bin, "-P", str(target.port)], target.identities(identity, home), ssh_options(pod_id, home))
     if recursive:
         args.append("-r")
     if upload:

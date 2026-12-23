@@ -3,20 +3,27 @@
 The command string comes from the network. Handing it to a shell, or passing
 its tokens straight to ``ssh``, would let a tampered answer run code on the
 user's machine (``-o ProxyCommand=...``, ``-o LocalCommand=...``, ``$(...)``).
-So it is parsed into exactly three values, user, host and port, each checked
-against a strict pattern, and the argv is rebuilt from those values only.
+So it is parsed into user, host, port and the name of a key file in ~/.ssh, each
+checked against a strict pattern, and the argv is rebuilt from those values only.
 """
 
 from __future__ import annotations
 
+import os
 import re
 import shlex
 from dataclasses import dataclass
+from pathlib import Path
 from typing import List, Optional, Sequence
 
 _USER_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$")
 _HOST_RE = re.compile(r"^(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$")
 _IPV6_RE = re.compile(r"^\[?[0-9A-Fa-f:]{2,39}\]?$")
+_KEY_FILE_RE = re.compile(r"^~/\.ssh/[A-Za-z0-9_][A-Za-z0-9._-]{0,63}$")
+# The file names voltagegpu.com gives to a key made there. ssh tries neither by itself.
+_SITE_KEYS = ("voltagegpu_ed25519", "voltagegpu_rsa")
+# What ssh tries when it is given no -i. The first -i switches them off.
+_DEFAULT_KEYS = ("id_rsa", "id_ecdsa", "id_ecdsa_sk", "id_ed25519", "id_ed25519_sk")
 
 
 class UnsafeSshCommand(ValueError):
@@ -28,10 +35,29 @@ class SshTarget:
     user: str
     host: str
     port: int = 22
+    key_file: Optional[str] = None  # ~/.ssh/<name>, when the API names one
 
     @property
     def destination(self) -> str:
         return f"{self.user}@{self.host}"
+
+    def identities(self, chosen: Optional[str] = None, home: Optional[Path] = None) -> List[str]:
+        """The ``-i`` files to give ssh: the user's choice alone, or a key made on voltagegpu.com, then ssh's own.
+
+        ssh does not try a key made on the site unless it is named, and forgets its default files as soon as
+        one is: those that exist are named too, so an account with another key still gets in. Without a key of
+        the site on this computer the list is empty, and ssh decides alone.
+        """
+        if chosen:
+            return [chosen]
+        folder = os.path.join(str(home) if home else os.path.expanduser("~"), ".ssh")
+        named = [self.key_file.rpartition("/")[2]] if self.key_file else []
+
+        def present(names: Sequence[str]) -> List[str]:
+            return [path for path in (os.path.join(folder, name) for name in names) if os.path.isfile(path)]
+
+        site = present([*named, *_SITE_KEYS])
+        return list(dict.fromkeys(site + present(_DEFAULT_KEYS))) if site else []
 
     def argv(
         self,
@@ -39,15 +65,15 @@ class SshTarget:
         remote_command: Sequence[str] = (),
         options: Sequence[str] = (),
     ) -> List[str]:
-        """``ssh -p PORT [-i KEY] [-o OPT]... -- user@host [command...]``.
+        """``ssh -p PORT [-i KEY]... [-o OPT]... -- user@host [command...]``.
 
         ``options`` and ``remote_command`` come from the user's own command
         line, never from the API. ``--`` ends option parsing, so neither the
         destination nor the remote command can ever be read as an ssh option.
         """
         args = ["ssh", "-p", str(self.port)]
-        if identity_file:
-            args += ["-i", identity_file]
+        for key in self.identities(identity_file):
+            args += ["-i", key]
         for opt in options:
             args += ["-o", opt]
         args += ["--", self.destination]
@@ -55,11 +81,10 @@ class SshTarget:
         return args
 
     def display(self, identity_file: Optional[str] = None) -> str:
-        parts = ["ssh", "-p", str(self.port)]
-        if identity_file:
-            parts += ["-i", identity_file]
-        parts.append(self.destination)
-        return " ".join(shlex.quote(p) for p in parts)
+        # key_file is already checked, and stays unquoted: a shell only expands a bare ~.
+        key = shlex.quote(identity_file) if identity_file else self.key_file
+        parts = ["ssh", "-p", str(self.port), *(["-i", key] if key else []), shlex.quote(self.destination)]
+        return " ".join(parts)
 
 
 def _valid_host(host: str) -> bool:
@@ -67,7 +92,10 @@ def _valid_host(host: str) -> bool:
 
 
 def parse_ssh_command(command: str) -> SshTarget:
-    """Parse ``ssh [-p PORT] user@host [-p PORT]`` and nothing else."""
+    """Parse ``ssh [-i FILE] [-p PORT] user@host``, options before or after, and nothing else.
+
+    FILE is a hint, not an address: anything but a plain file name in ``~/.ssh`` is dropped, and the machine still opens.
+    """
     if not command or len(command) > 512:
         raise UnsafeSshCommand("empty or oversized SSH command")
     if any(ch in command for ch in "\n\r\x00;|&`$<>"):
@@ -80,6 +108,7 @@ def parse_ssh_command(command: str) -> SshTarget:
         raise UnsafeSshCommand("SSH command does not start with ssh")
 
     port: Optional[int] = None
+    key: Optional[str] = None
     destination: Optional[str] = None
     rest = tokens[1:]
     i = 0
@@ -94,6 +123,10 @@ def parse_ssh_command(command: str) -> SshTarget:
             port = int(value)
             i += 2
             continue
+        if token == "-i" and i + 1 < len(rest) and key is None and not rest[i + 1].startswith("-"):  # noqa: S105
+            key = rest[i + 1]
+            i += 2
+            continue
         if token.startswith("-"):
             raise UnsafeSshCommand(f"unexpected ssh option {token!r}")
         if destination is not None:
@@ -106,7 +139,7 @@ def parse_ssh_command(command: str) -> SshTarget:
     user, host = destination.split("@")
     if not _USER_RE.fullmatch(user) or not _valid_host(host):
         raise UnsafeSshCommand("SSH destination has an unexpected user or host")
-    return SshTarget(user=user, host=host, port=port or 22)
+    return SshTarget(user=user, host=host, port=port or 22, key_file=key if key and _KEY_FILE_RE.fullmatch(key) else None)
 
 
 def safe_ssh_command(command: Optional[str]) -> Optional[str]:

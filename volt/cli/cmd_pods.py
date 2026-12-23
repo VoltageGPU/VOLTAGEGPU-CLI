@@ -79,7 +79,7 @@ def _show(pod: Pod) -> None:
     ]
     for label, value in rows:
         if value:
-            console.print(f"[bold]{label:<8}[/bold] {value}")
+            console.print(f"[bold]{label:<8}[/bold] {value}", soft_wrap=True)  # an SSH command cut in two cannot be pasted
 
 
 @pods_group.command("show")
@@ -119,7 +119,7 @@ def pods_wait(state: AppState, pod_id: str, timeout: int, as_json: bool) -> None
     if as_json:
         echo_json(pod.to_dict())
     else:
-        console.print(f"[green]Ready.[/green] {esc(pod.ssh_command)}")
+        console.print(f"[green]Ready.[/green] {esc(pod.ssh_command)}", soft_wrap=True)
 
 
 @pods_group.command("stop")
@@ -146,7 +146,8 @@ def pods_stop(state: AppState, pod_id: str, yes: bool, as_json: bool) -> None:
 @click.command("ssh", context_settings={"ignore_unknown_options": False})
 @click.argument("pod_id")
 @click.argument("remote_command", nargs=-1)
-@click.option("-i", "--identity", type=click.Path(dir_okay=False), help="Private key file passed to ssh -i.")
+@click.option("-i", "--identity", type=click.Path(dir_okay=False),
+              help="Private key file (default: a key made on voltagegpu.com, then your ssh defaults).")
 @click.option("-o", "--ssh-option", "ssh_options", multiple=True, metavar="KEY=VALUE",
               help="Extra ssh -o option, repeatable, e.g. StrictHostKeyChecking=accept-new.")
 @click.option("--print", "print_only", is_flag=True, help="Print the ssh command instead of running it.")

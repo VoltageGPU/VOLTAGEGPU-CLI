@@ -269,7 +269,8 @@ def ps_cmd(ctx: click.Context, as_json: bool) -> None:
 @click.argument("ref")
 @click.argument("command", nargs=-1, required=True, type=click.UNPROCESSED)
 @click.option("-d", "--detach", is_flag=True, help="Start in the background; prints the PID and the log path.")
-@click.option("-i", "--identity", help="Private key file (default: VGPU_SSH_KEY, then your ssh defaults).")
+@click.option("-i", "--identity",
+              help="Private key file (default: VGPU_SSH_KEY, then a key made on voltagegpu.com, then your ssh defaults).")
 @click.option("--json", "as_json", is_flag=True)
 @click.pass_context
 def exec_cmd(ctx: click.Context, ref: str, command: tuple, detach: bool, identity: Optional[str], as_json: bool) -> None:
@@ -297,7 +298,7 @@ def exec_cmd(ctx: click.Context, ref: str, command: tuple, detach: bool, identit
 @click.argument("destination")
 @click.option("--up", "upload", is_flag=True, help="Copy local SOURCE to remote DESTINATION (default: download).")
 @click.option("-r", "--recursive", is_flag=True)
-@click.option("-i", "--identity", help="Private key file (default: VGPU_SSH_KEY).")
+@click.option("-i", "--identity", help="Private key file (default: as for exec).")
 @click.pass_context
 def scp_cmd(ctx: click.Context, ref: str, source: str, destination: str, upload: bool, recursive: bool, identity: Optional[str]) -> None:
     """Copy files: `vgpu scp N /remote/path ./local` (or --up ./local /remote/path)."""
@@ -392,7 +393,7 @@ def attest_machine(client: Any, ref: str, *, out: Optional[str], offline: bool, 
 @click.option("--accept-offline-tcb", is_flag=True,
               help="GPU, with --offline: accept that limit, exit 0 instead of 10 (voltage-verify 0.3.0 or later).")
 @click.option("--out", type=click.Path(file_okay=False), help="Folder for the archive and the report.")
-@click.option("-i", "--identity", help="Private key file (default: VGPU_SSH_KEY).")
+@click.option("-i", "--identity", help="Private key file (default: as for exec).")
 @click.option("--vmpl", type=click.IntRange(0, 3), default=0, show_default=True,
               help="Confidential CPU: VMPL level the SEV-SNP report is requested at (the script asks again at 1 if 0 is refused).")
 @click.option("--json", "as_json", is_flag=True)

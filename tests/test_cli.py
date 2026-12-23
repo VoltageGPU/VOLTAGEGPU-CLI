@@ -121,7 +121,7 @@ def test_pods_list_show_and_aliases(cli_env):
     listing = run("pods", "list")
     assert STANDARD_POD["id"] in listing.output and "confidential VM" in listing.output
     shown = run("pods", "get", VM_POD["id"])
-    assert "ssh -p 30022 ubuntu@203.0.113.7" in shown.output
+    assert "ssh -p 30022 -i ~/.ssh/voltagegpu_ed25519 ubuntu@203.0.113.7" in shown.output
     assert json.loads(run("pods", "show", STANDARD_POD["id"], "--json").output)["kind"] == "standard"
 
 
@@ -137,6 +137,39 @@ def test_ssh_print_rebuilds_the_command(cli_env):
     cli_env.on("GET", "/api/volt/pods", body=[STANDARD_POD])
     result = run("ssh", STANDARD_POD["id"], "--print")
     assert result.output.strip() == "ssh -p 40400 root@147.135.114.178"
+
+
+def test_ssh_opens_a_confidential_vm_with_the_key_of_the_site(cli_env, monkeypatch, tmp_path):
+    cli_env.on("GET", "/api/volt/pods", body=[VM_POD])
+    (tmp_path / ".ssh").mkdir()
+    (tmp_path / ".ssh" / "voltagegpu_ed25519").write_text("key")
+    calls = []
+    monkeypatch.setattr(pods_mod.ssh_lookup, "find_ssh_binary", lambda: "/usr/bin/ssh")
+    monkeypatch.setattr(pods_mod.subprocess, "call", lambda argv, **kw: calls.append(argv) or 0)
+    assert run("ssh", VM_POD["id"]).exit_code == 0
+    assert run("ssh", VM_POD["id"], "-i", "work_key").exit_code == 0
+    site_key = str(tmp_path / ".ssh" / "voltagegpu_ed25519")
+    assert calls == [["/usr/bin/ssh", "-p", "30022", "-i", key, "--", "ubuntu@203.0.113.7"] for key in (site_key, "work_key")]
+    assert run("ssh", VM_POD["id"], "--print").output.strip() == "ssh -p 30022 -i ~/.ssh/voltagegpu_ed25519 ubuntu@203.0.113.7"
+
+
+def test_pods_wait_returns_as_soon_as_the_vm_is_ready(cli_env):
+    cli_env.on("GET", "/api/volt/pods", body=[VM_POD])
+    result = run("pods", "wait", VM_POD["id"], "--json")
+    assert result.exit_code == 0 and json.loads(result.output)["ssh_ready"] is True
+    assert len(cli_env.sent("GET", "/api/volt/pods")) == 1
+
+
+def test_the_ssh_command_is_never_cut_in_a_narrow_terminal(cli_env, monkeypatch):
+    # Cut in two lines, it can no longer be pasted.
+    cli_env.on("GET", "/api/volt/pods", body=[VM_POD])
+    cli_env.on("GET", "/api/volt/machines", body=CONFIDENTIAL_MACHINES)
+    cli_env.on("POST", "/api/volt/pods", body={"success": True, "pod": VM_POD})
+    monkeypatch.setattr(pods_mod.console, "width", 40)
+    for args in (["pods", "show", VM_POD["id"]], ["pods", "wait", VM_POD["id"]],
+                 ["deploy", "confidential", "--tier", "h100-small", "--yes", "--wait"]):
+        result = run(*args)
+        assert "ssh -p 30022 -i ~/.ssh/voltagegpu_ed25519 ubuntu@203.0.113.7" in result.output, (args, result.output)
 
 
 def test_ssh_runs_ssh_without_a_shell(cli_env, monkeypatch):

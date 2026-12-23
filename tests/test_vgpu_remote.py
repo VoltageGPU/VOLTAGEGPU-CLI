@@ -28,6 +28,15 @@ def test_identity_file_is_passed(tmp_path: Path) -> None:
     assert argv.index("-i") < argv.index("--")
 
 
+def test_a_key_made_on_the_site_is_found_in_the_home_given(tmp_path: Path) -> None:
+    key = tmp_path / ".ssh" / "voltagegpu_ed25519"
+    key.parent.mkdir()
+    key.write_text("key")
+    for argv in (exec_argv(TARGET, "wrk-abc", "true", home=tmp_path), scp_argv(TARGET, "wrk-abc", "a", "a", home=tmp_path)):
+        assert [argv[i + 1] for i, a in enumerate(argv) if a == "-i"] == [str(key)]
+        assert argv.index("-i") < argv.index("--")
+
+
 def test_known_hosts_is_per_machine_and_never_a_path_escape(tmp_path: Path) -> None:
     assert known_hosts_path("a", tmp_path) != known_hosts_path("b", tmp_path)
     assert known_hosts_path("../../etc/x", tmp_path).parent == known_hosts_path("a", tmp_path).parent

@@ -60,10 +60,12 @@ STANDARD_TEMPLATES = {"success": True, "items": [
 STANDARD_POD = {"id": "fda79e1c-9784-4207-85f8-a980840bb9c9", "name": "cli-e2e", "status": "RUNNING", "phase": None,
                 "gpu_type": "NVIDIA RTX A5000", "gpu_count": 2, "hourly_price": 0.59,
                 "ssh_command": "ssh root@147.135.114.178 -p 40400", "provider": "standard", "confidential_compute": False}
+# Since 2026-12-06 the API names the key file in the command of a VM or a dedicated machine, since 2026-12-07 in a sandbox's.
+VM_SSH = "ssh -i ~/.ssh/voltagegpu_ed25519 ubuntu@203.0.113.7 -p 30022"
 VM_POD = {"id": "wrk-abc123", "name": "wrk-abc123", "status": "RUNNING", "provider_status": "running",
           "resource_name": "rtx6000b-small", "gpu_type": "Confidential GPU", "gpu_count": 1, "hourly_price": 3.8,
           "ssh_host": "203.0.113.7", "ssh_port": 30022, "ssh_user": "ubuntu", "ssh_ready": True,
-          "ssh_command": "ssh -p 30022 ubuntu@203.0.113.7", "provider": "confidential", "confidential_compute": True}
+          "ssh_command": VM_SSH, "provider": "confidential", "confidential_compute": True}
 SSH_KEYS = [{"id": "key_1", "name": "laptop", "publicKey": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleExample me@laptop",
              "createdAt": "2026-10-09T10:00:00.000Z"}]
 
@@ -110,6 +112,16 @@ def no_real_network(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPa
         raise AssertionError(f"unit test tried a real network call to {req.url}")
 
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", refuse)
+
+
+@pytest.fixture(autouse=True)
+def empty_home(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """No unit test reads the SSH keys or the API key of the person who runs it."""
+    if request.node.get_closest_marker("live"):
+        return
+    home = str(tmp_path_factory.mktemp("home"))
+    monkeypatch.setenv("HOME", home)
+    monkeypatch.setenv("USERPROFILE", home)
 
 
 @pytest.fixture

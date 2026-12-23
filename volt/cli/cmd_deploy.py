@@ -109,7 +109,7 @@ def _after_deploy(state: AppState, result: DeployResult, wait: bool, timeout: in
         echo_json({"deploy": result.to_dict(), "pod": pod.to_dict() if pod else None})
         return
     if pod and pod.ssh_command:
-        console.print(f"[green]Ready.[/green] SSH: {esc(pod.ssh_command)}")
+        console.print(f"[green]Ready.[/green] SSH: {esc(pod.ssh_command)}", soft_wrap=True)
     pid = esc(result.pod_id)
     info("")
     info("Next:")

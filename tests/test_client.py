@@ -120,7 +120,7 @@ def test_ids_cannot_change_the_url_path(client, bad):
 
 def test_get_pod_prefers_the_list_then_falls_back(api, client):
     api.on("GET", "/api/volt/pods", body=[VM_POD])
-    assert client.get_pod("wrk-abc123").ssh_command == "ssh -p 30022 ubuntu@203.0.113.7"
+    assert client.get_pod("wrk-abc123").ssh_command == "ssh -p 30022 -i ~/.ssh/voltagegpu_ed25519 ubuntu@203.0.113.7"
     api.on("GET", "/api/volt/pods/old-1", body={"state": {"status": "stopped"}})
     pod = client.get_pod("old-1")
     assert pod.status == "STOPPED" and pod.confidential

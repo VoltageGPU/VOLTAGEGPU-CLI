@@ -4,6 +4,24 @@ All notable changes to `voltagegpu-cli` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [2.0.5] - 2026-12-23
+
+For Confidential VMs, Confidential CPU tiers, dedicated machines and sandboxes. Since 6 December
+2026 (7 December for sandboxes) the API names the key file in their SSH command,
+`ssh -i ~/.ssh/voltagegpu_ed25519 ...`, and versions 1.3.0 to 2.0.4 accept no `-i`.
+
+### Fixed
+- `voltagegpu ssh`, `pods wait` and `deploy --wait` no longer refuse these machines; `vgpu ps`,
+  `exec`, `scp`, `attest` and the MCP server no longer say that they are not ready, and `vgpu up`
+  returns when SSH answers instead of waiting 15 minutes.
+- A command shown by `pods show`, `pods wait` or `deploy --wait` stays on one line in a narrow
+  terminal, so it can be pasted.
+
+### Changed
+- Without `-i` or `VGPU_SSH_KEY`, a key made on voltagegpu.com is used when it is in `~/.ssh`
+  (`voltagegpu_ed25519` or `voltagegpu_rsa`), then the keys `ssh` tries by itself. Without such a
+  file nothing changes: `ssh` decides alone.
+
 ## [2.0.4] - 2026-11-19
 
 For MCP clients that start a server from its package name. No change to the commands or to the

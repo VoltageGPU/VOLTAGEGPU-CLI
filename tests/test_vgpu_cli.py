@@ -16,7 +16,7 @@ import pytest
 import volt.cli.vgpu as vgpu_mod
 from volt.cli.vgpu import main
 
-from .conftest import OFFLINE_LIMIT, TEST_KEY, names_offline_limit
+from .conftest import OFFLINE_LIMIT, TEST_KEY, VM_SSH, names_offline_limit
 
 VM_TIERS = {"tiers": [
     {"resourceName": "rtx6000b-small", "displayName": "RTX PRO 6000 Small", "kind": "gpu", "tee": "Intel TDX", "gpuType": "RTX6000B",
@@ -35,10 +35,12 @@ SNAPSHOT = {"sandboxes": {"templates": [
     {"resourceName": "sandbox-small", "name": "Small", "vcpu": 1, "memoryGb": 2, "diskGb": 10, "images": ["ubuntu-24.04"],
      "pricePerHour": 0.09, "pausedPricePerHour": 0.01, "available": 5}]}}
 VM_LISTED = {"id": "wrk-1", "name": "wrk-1", "status": "RUNNING", "provider_status": "running", "resource_name": "rtx6000b-small",
-             "tier": "confidential", "hourly_price": 3.8, "ssh_ready": True, "ssh_command": "ssh -p 30022 ubuntu@203.0.113.7",
+             "tier": "confidential", "hourly_price": 3.8, "ssh_ready": True, "ssh_command": VM_SSH,
              "provider": "confidential", "confidential_compute": True}
 CPU_LISTED = {**VM_LISTED, "id": "wrk-2", "resource_name": "cpu-small-amd", "hourly_price": 0.27,
-              "ssh_command": "ssh -p 30023 ubuntu@203.0.113.8"}
+              "ssh_command": "ssh -i ~/.ssh/voltagegpu_ed25519 ubuntu@203.0.113.8 -p 30023"}
+BOX_LISTED = {"id": "sbx-row", "name": "b1", "status": "RUNNING", "pricePerHour": 0.09,
+              "sshCommand": "ssh -i ~/.ssh/voltagegpu_ed25519 root@198.51.100.4 -p 2201"}
 
 
 def machines(request: httpx.Request) -> httpx.Response:
@@ -127,7 +129,9 @@ def test_up_vm_translates_ttl_to_hardstop_and_waits(api, capsys) -> None:
     body = api.json_of("POST", "/api/confidential/vm/deploy")
     assert body == {"name": "train1", "resource_name": "rtx6000b-small", "hardstop_hours": 1.0}
     data = json.loads(out)
-    assert data["id"] == "wrk-1" and data["kind"] == "vm" and data["ssh"] == "ssh -p 30022 ubuntu@203.0.113.7"
+    assert data["id"] == "wrk-1" and data["kind"] == "vm" and data["ssh_ready"] is True
+    assert data["ssh"] == "ssh -p 30022 -i ~/.ssh/voltagegpu_ed25519 ubuntu@203.0.113.7"
+    assert len(api.sent("GET", "/api/volt/pods")) == 1  # the machine is ready: no other round, each one is billed time
     assert "s3cret-pass" not in out  # the sudo password is never printed unless asked
 
 
@@ -266,6 +270,56 @@ def test_exec_runs_ssh_with_a_list_and_returns_the_remote_code(api, capsys, monk
     assert argv[0] == "ssh" and argv[-2:] == ["ubuntu@203.0.113.7", "nvidia-smi && echo $HOME"]
 
 
+@pytest.mark.parametrize("command", [VM_SSH, "ssh -p 30022 ubuntu@203.0.113.7"])
+def test_both_forms_of_the_command_open_the_same_machine(api, capsys, monkeypatch, command) -> None:
+    # With the key file named (since December 2026) and without it, as versions 1.3.0 to 2.0.4 receive it.
+    api.on("GET", "/api/volt/pods", body=[{**VM_LISTED, "ssh_command": command}])
+    fake = FakeRun()
+    monkeypatch.setattr(vgpu_mod, "_run", fake)
+    assert run(capsys, "exec", "wrk-1", "true")[0] == 0
+    assert fake.calls[0][:3] == ["ssh", "-p", "30022"] and fake.calls[0][-2:] == ["ubuntu@203.0.113.7", "true"]
+
+
+def test_a_sandbox_opens_too(api, capsys, monkeypatch) -> None:
+    api.on("GET", "/api/volt/sandboxes", body={"sandboxes": [BOX_LISTED]})
+    fake = FakeRun()
+    monkeypatch.setattr(vgpu_mod, "_run", fake)
+    assert run(capsys, "exec", "b1", "true")[0] == 0
+    assert fake.calls[0][:3] == ["ssh", "-p", "2201"] and fake.calls[0][-2] == "root@198.51.100.4"
+
+
+def given_keys(argv: List[str]) -> List[str]:
+    return [Path(argv[i + 1]).name for i, a in enumerate(argv) if a == "-i"]
+
+
+@pytest.fixture
+def home_with_two_keys(tmp_path) -> Path:
+    (tmp_path / ".ssh").mkdir()
+    for name in ("voltagegpu_ed25519", "id_ed25519"):
+        (tmp_path / ".ssh" / name).write_text("key")
+    return tmp_path
+
+
+def test_exec_and_scp_offer_the_key_of_the_site_then_those_of_ssh(api, capsys, monkeypatch, home_with_two_keys) -> None:
+    api.on("GET", "/api/volt/pods", body=[VM_LISTED])
+    fake = FakeRun()
+    monkeypatch.setattr(vgpu_mod, "_run", fake)
+    run(capsys, "exec", "wrk-1", "true")
+    run(capsys, "scp", "wrk-1", "out.txt", "out.txt")
+    assert [given_keys(c) for c in fake.calls] == [["voltagegpu_ed25519", "id_ed25519"]] * 2
+
+
+def test_a_key_named_by_the_user_is_the_only_one_given(api, capsys, monkeypatch, home_with_two_keys) -> None:
+    api.on("GET", "/api/volt/pods", body=[VM_LISTED])
+    fake = FakeRun()
+    monkeypatch.setattr(vgpu_mod, "_run", fake)
+    run(capsys, "exec", "-i", "work_key", "wrk-1", "true")
+    monkeypatch.setenv("VGPU_SSH_KEY", "agent_key")
+    run(capsys, "exec", "wrk-1", "true")
+    run(capsys, "exec", "-i", "work_key", "wrk-1", "true")
+    assert [given_keys(c) for c in fake.calls] == [["work_key"], ["agent_key"], ["work_key"]]
+
+
 def test_exec_detached_prints_pid_and_log(api, capsys, monkeypatch) -> None:
     api.on("GET", "/api/volt/pods", body=[VM_LISTED])
     monkeypatch.setattr(vgpu_mod, "_run", FakeRun())
@@ -305,8 +359,7 @@ def test_rm_requires_yes_then_releases(api, capsys) -> None:
 
 def test_rm_sandbox_uses_its_endpoint(api, capsys) -> None:
     api.on("GET", "/api/volt/pods", body=[])
-    api.on("GET", "/api/volt/sandboxes", body={"sandboxes": [{"id": "sbx-row", "name": "b1", "status": "RUNNING", "pricePerHour": 0.09,
-                                                              "sshCommand": "ssh -p 2201 root@198.51.100.4"}]})
+    api.on("GET", "/api/volt/sandboxes", body={"sandboxes": [BOX_LISTED]})
     api.on("DELETE", "/api/volt/sandboxes/sbx-row", body={"success": True})
     assert run(capsys, "rm", "b1", "-y")[0] == 0
     assert len(api.sent("DELETE", "/api/volt/sandboxes/sbx-row")) == 1

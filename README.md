@@ -34,6 +34,9 @@ voltagegpu ssh-keys add
 voltagegpu ssh-keys list
 ```
 
+A key made on voltagegpu.com is already on your account. Save its private half as
+`~/.ssh/voltagegpu_ed25519`: the commands below find it there. For any other file, pass `-i FILE`.
+
 ## 2. Pick a machine
 
 ```bash
@@ -146,7 +149,9 @@ hours), sandboxes up to 7d. `up` asks for confirmation unless `-y` is given,
 and fails without `-y` when not run in a terminal. A deploy that gets no
 answer is never retried: run `vgpu ps` first.
 
-`exec`, `scp` and `attest` use your local SSH key (`-i`, or `VGPU_SSH_KEY`).
+`exec`, `scp` and `attest` use the key you name (`-i`, or `VGPU_SSH_KEY`);
+without one, a key made on voltagegpu.com (`~/.ssh/voltagegpu_ed25519`), then
+the keys `ssh` tries by itself.
 The first connection to a machine records its host key in
 `~/.volt/known_hosts.d/<id>` (trust on first use); a changed key is refused.
 Names given at `up` are kept in `~/.volt/vgpu-names.json`; ids work too.
