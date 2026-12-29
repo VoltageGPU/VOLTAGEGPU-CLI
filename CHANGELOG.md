@@ -4,7 +4,7 @@ All notable changes to `voltagegpu-cli` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
-## [2.0.5] - 2026-12-23
+## [2.0.5] - 2026-12-29
 
 For Confidential VMs, Confidential CPU tiers, dedicated machines and sandboxes. Since 6 December
 2026 (7 December for sandboxes) the API names the key file in their SSH command,
