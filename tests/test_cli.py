@@ -321,7 +321,7 @@ def test_main_without_a_key(monkeypatch, tmp_path, capsys):
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     with pytest.raises(SystemExit) as exit_info:
         main(["pods", "list"])
-    assert exit_info.value.code == 2
+    assert exit_info.value.code == 3
     assert "voltagegpu login" in capsys.readouterr().err
 
 

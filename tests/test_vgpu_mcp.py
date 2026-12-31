@@ -85,6 +85,20 @@ def test_up_over_max_price_is_refused(server, api) -> None:
     assert api.sent("POST", "/api/confidential/vm/deploy") == []
 
 
+def test_up_releases_a_machine_charged_above_max_hourly_price(server, api) -> None:
+    api.on("POST", "/api/confidential/vm/deploy", body={"success": True, "workloadUid": "wrk-1", "hourlyPrice": 9.5, "hardStopAt": None})
+    api.on("DELETE", "/api/volt/pods/wrk-1", body={"success": True})
+    result = call(server, "up", {"tier": "rtx6000b-small", "name": "a1", "ttl": "1h", "max_hourly_price": 5, "wait": False})
+    assert result["isError"] and "above max_hourly_price 5" in str(result) and "released at once" in str(result)
+    assert len(api.sent("DELETE", "/api/volt/pods/wrk-1")) == 1
+
+
+def test_up_says_when_the_stop_time_is_missing(server, api) -> None:
+    api.on("POST", "/api/confidential/vm/deploy", body={"success": True, "workloadUid": "wrk-1", "hourlyPrice": 3.8, "hardStopAt": None})
+    data = payload(call(server, "up", {"tier": "rtx6000b-small", "name": "a1", "ttl": "1h", "max_hourly_price": 5, "wait": False}))
+    assert data["hard_stop_at"] is None and "not confirmed" in data["stop_note"]
+
+
 def test_up_deploys_with_the_product_ttl(server, api) -> None:
     api.on("POST", "/api/confidential/vm/deploy", handler=vm_deploy)
     api.on("GET", "/api/volt/pods", body=[VM_LISTED])

@@ -213,6 +213,64 @@ def test_up_max_price_guard(api, capsys) -> None:
     assert code == 7 and "max-price" in err
 
 
+# The price can rise between the list and the deploy: the answer of the server is what is charged.
+def _dearer(api) -> None:
+    api.on("POST", "/api/confidential/vm/deploy", body={"success": True, "workloadUid": "wrk-1", "hourlyPrice": 9.5,
+                                                         "hardStopAt": "2026-10-27T15:00:00.000Z"})
+
+
+UP_CAPPED = ("up", "rtx6000b-small", "--name", "x", "--ttl", "1h", "-y", "--max-price", "4", "--json")
+
+
+def test_up_releases_a_machine_charged_above_max_price(api, capsys) -> None:
+    _dearer(api)
+    api.on("DELETE", "/api/volt/pods/wrk-1", body={"success": True, "prepaidRefund": 9.49})
+    code, out, _ = run(capsys, *UP_CAPPED)
+    error = json.loads(out)["error"]
+    assert code == 7 and error["code"] == "OVER_MAX_PRICE" and error["released"] is True and error["id"] == "wrk-1"
+    assert "started at $9.50/h, above --max-price 4" in error["message"] and "released" in error["message"]
+    assert "$9.49" in error["message"] and len(api.sent("DELETE", "/api/volt/pods/wrk-1")) == 1
+    assert vgpu_mod.NameStore().load() == {}
+
+
+def test_up_says_when_the_machine_above_max_price_could_not_be_released(api, capsys) -> None:
+    _dearer(api)
+    api.on("DELETE", "/api/volt/pods/wrk-1", status=502, body={"error": "upstream"})
+    code, out, _ = run(capsys, *UP_CAPPED)
+    error = json.loads(out)["error"]
+    assert code == 1 and error["code"] == "OVER_MAX_PRICE_NOT_RELEASED" and error["released"] is False
+    assert "vgpu rm x -y" in error["message"] and "billed" in error["message"]
+    assert vgpu_mod.NameStore().load()["x"]["id"] == "wrk-1"  # so that `vgpu rm x` finds it
+
+
+def test_up_at_the_price_listed_is_kept(api, capsys) -> None:
+    api.on("POST", "/api/confidential/vm/deploy", handler=vm_deploy)
+    code, out, _ = run(capsys, *UP_CAPPED[:-3], "--max-price", "3.8", "--no-wait", "--json")
+    assert code == 0 and "stop_note" not in json.loads(out)
+    assert api.sent("DELETE", "/api/volt/pods/wrk-1") == []
+
+
+def test_up_gives_the_stop_time_of_the_server(api, capsys) -> None:
+    api.on("POST", "/api/confidential/vm/deploy", handler=vm_deploy)
+    code, out, _ = run(capsys, "up", "rtx6000b-small", "--name", "x", "--ttl", "1h", "-y", "--no-wait")
+    assert code == 0 and "stops at 2026-10-27T15:00:00.000Z" in out and "stops after" not in out
+
+
+def test_up_warns_when_the_server_gives_no_stop_time(api, capsys) -> None:
+    api.on("POST", "/api/confidential/vm/deploy", body={"success": True, "workloadUid": "wrk-1", "hourlyPrice": 3.8,
+                                                         "hardStopAt": None, "hardStopRequested": True})
+    args = ("up", "rtx6000b-small", "--name", "x", "--ttl", "1h", "-y")
+    code, out, _ = run(capsys, *args, "--no-wait")
+    assert code == 0 and "stop time not confirmed" in out and "vgpu rm x -y" in out and "stops a" not in out
+    # Once waited for, the list of machines can carry the time: it is then the one shown.
+    api.on("GET", "/api/volt/pods", body=[])
+    vgpu_mod.NameStore().remove_id("wrk-1")
+    listed = {**VM_LISTED, "hardstop_at": "2026-10-27T15:01:00.000Z"}
+    api.on("GET", "/api/volt/pods", body=[listed])
+    code, out, _ = run(capsys, *args, "--json")
+    assert code == 0 and json.loads(out)["hard_stop_at"] == "2026-10-27T15:01:00.000Z" and "stop_note" not in json.loads(out)
+
+
 def test_up_budget_exceeded_is_exit_6_with_code(api, capsys) -> None:
     api.on("POST", "/api/confidential/vm/deploy", status=402, body={
         "success": False, "error": "API_KEY_BUDGET_EXCEEDED", "message": "This API key reached its daily budget of $20.00",
@@ -455,6 +513,44 @@ def test_attest_gpu_offline_names_its_limit_and_exits_10(api, capsys, monkeypatc
     code, out, _ = run(capsys, "attest", "wrk-1", "--offline", "--out", str(tmp_path / "human"))
     assert code == (10 if limited else 0) and out.startswith(f"VERIFIED: Intel TDX + NVIDIA GPU, challenge {GOOD[:16]}...")
     assert (OFFLINE_LIMIT in out and "--accept-offline-tcb" in out) is limited
+
+
+def test_attest_says_when_the_gpu_is_not_the_one_ordered(api, capsys, monkeypatch, tmp_path, on_bundle_day) -> None:
+    monkeypatch.setattr(vgpu_mod.attest, "new_challenge", lambda kind: GOOD)
+    monkeypatch.setattr(vgpu_mod, "_run", FakeRun(on_call=scp_real_bundle(tmp_path)))
+    args = ("attest", "wrk-1", "--offline", "--accept-offline-tcb", "--out")
+    api.on("GET", "/api/volt/pods", body=[VM_LISTED])
+    code, out, _ = run(capsys, *args, str(tmp_path / "same"))
+    assert code == 0 and "ordered rtx6000b-small, NVIDIA signed 1x GB20X" in out
+    api.on("GET", "/api/volt/pods", body=[{**VM_LISTED, "resource_name": "h100-small"}])
+    code, out, _ = run(capsys, *args, str(tmp_path / "other"))
+    assert code == 8 and out.startswith("NOT_VERIFIED") and "failed: gpu.ordered" in out
+    assert "ordered h100-small (1x GH100), NVIDIA signed 1x GB20X" in out and len(out.splitlines()) == 1
+
+
+@pytest.mark.parametrize("command", [("config",), ("machines", "--standard"), ("balance",), ("pods", "list")])
+def test_no_key_is_exit_3_for_every_command(monkeypatch, tmp_path, capsys, command) -> None:
+    from volt.cli.main import main as long_main
+    for name in ("VOLT_API_KEY", "VOLTAGEGPU_API_KEY", "VOLT_BASE_URL"):
+        monkeypatch.delenv(name, raising=False)
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(tmp_path))
+    with pytest.raises(SystemExit) as long_exit:
+        long_main(list(command))
+    assert "voltagegpu login" in capsys.readouterr().err
+    with pytest.raises(SystemExit) as short_exit:
+        vgpu_mod.main(["ls"])
+    assert (long_exit.value.code, short_exit.value.code) == (3, 3)
+    monkeypatch.setenv("VOLT_API_KEY", "volt_x")  # malformed: the same code
+    with pytest.raises(SystemExit) as malformed:
+        long_main(list(command))
+    assert malformed.value.code == 3
+    capsys.readouterr()
+    monkeypatch.setenv("VOLT_BASE_URL", "http://voltagegpu.com")  # not about the key: a usage error, as before
+    monkeypatch.setenv("VOLT_API_KEY", "volt_" + "a" * 32 + "_" + "b" * 32)
+    with pytest.raises(SystemExit) as unsafe:
+        long_main(["balance"])
+    assert unsafe.value.code == 2
 
 
 def test_attest_wrong_challenge_is_exit_8(api, capsys, monkeypatch, tmp_path, on_bundle_day) -> None:

@@ -121,7 +121,7 @@ voltagegpu pods stop "$POD" --yes
 ```
 
 Exit codes: `0` success, `1` API or runtime error, `2` usage error or missing
-confirmation.
+confirmation, `3` API key missing or malformed (`2` or `1` before 2.0.6).
 
 ## `vgpu`: the short command for scripts and AI agents
 
@@ -174,7 +174,10 @@ for Intel TDX + NVIDIA (`pip install 'voltagegpu-cli[verify]'`). `--offline`
 verifies without network, with the Intel collateral inside the bundle: the TCB
 and revocation are then not checked against Intel today, so the result stays
 `VERIFIED` but names that limit (`limits` in `--json`) and exits with 10,
-unless `--accept-offline-tcb`. For SEV-SNP: the report is requested at `--vmpl` (0 by
+unless `--accept-offline-tcb`. The model and number of GPUs that NVIDIA signed
+must be those of the tier you ordered, or the attestation fails
+(`gpu.ordered`). NVIDIA signs the same model, `GH100`, for the H100 and the
+H200: one passed off as the other is not detected. For SEV-SNP: the report is requested at `--vmpl` (0 by
 default, sent as `SNP_VMPL`; if VMPL 0 is refused, the script says so and asks
 again at 1, and the result reports it), REPORT_DATA equals the challenge, the
 report policy forbids debug and its VMPL field is the level requested (the

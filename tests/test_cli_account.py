@@ -58,7 +58,7 @@ def test_config_without_key(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     result = run("config")
-    assert result.exit_code == 1 and "api-keys" in result.output
+    assert result.exit_code == 3 and "api-keys" in result.output
 
 
 def test_ssh_keys_delete(cli_env):

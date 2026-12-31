@@ -12,7 +12,7 @@ from rich.errors import MarkupError
 
 from .. import __version__
 from ..sdk.config import API_KEYS_PAGE
-from ..sdk.errors import ApiError, ConfigError
+from ..sdk.errors import ApiError, ApiKeyError, ConfigError
 from .cmd_account import balance_cmd, config_cmd, login_cmd, logout_cmd, ssh_keys_group
 from .cmd_deploy import deploy_group
 from .cmd_machines import machines_cmd, templates_cmd
@@ -52,7 +52,7 @@ for command in (machines_cmd, templates_cmd, deploy_group, pods_group, ssh_cmd, 
 def _report(exc: BaseException) -> int:
     if isinstance(exc, ConfigError):
         err_console.print(f"[red]Error:[/red] {esc(exc)}")
-        return 2
+        return 3 if isinstance(exc, ApiKeyError) else 2
     if isinstance(exc, ApiError):
         if exc.is_auth_error:
             err_console.print(

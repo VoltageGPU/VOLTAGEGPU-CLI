@@ -32,7 +32,7 @@ import tempfile
 from dataclasses import asdict, dataclass, field
 from importlib import resources
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional
 
 SCRIPTS = {"vm": "two-proofs-in-the-vm.sh", "cpu": "snp-proof-in-the-vm.sh"}
 SCRIPT_SHA256 = {
@@ -178,11 +178,34 @@ def _known(fn: Callable[..., Any], **options: Any) -> Dict[str, Any]:
     return {name: value for name, value in options.items() if name in params}
 
 
-def verify_gpu(folder: Path, challenge: str, *, offline: bool = False, accept_offline_tcb: bool = False) -> AttestResult:
+# What a Confidential VM tier is, in the terms NVIDIA signs: the hwmodel claim of each GPU, and how many.
+# The H100 and the H200 carry the same hwmodel, so one passed off as the other is not seen here.
+# The API's own gpu_count is not used: it answers 1 for every VM.
+_TIER_MODELS = {"h100": "GH100", "h200": "GH100", "rtx6000b": "GB20X", "b300": "GB110"}
+_TIER_COUNTS = {"small": 1, "xlarge": 8}
+
+
+def _check_ordered(tier: Optional[str], devices: List[Mapping[str, Any]]) -> Dict[str, Any]:
+    """The GPUs NVIDIA signed against the tier ordered. A tier not known here is said not compared, never passed."""
+    signed = f"{len(devices)}x {', '.join(sorted({str(d.get('hwmodel')) for d in devices}))}"
+    family, _, size = (tier or "").partition("-")
+    model, count = _TIER_MODELS.get(family), _TIER_COUNTS.get(size)
+    if model is None or count is None:
+        return {"name": "gpu.ordered", "ok": False, "required": False,
+                "detail": f"NVIDIA signed {signed}, not compared: this version does not know tier {tier or '(none)'}"}
+    if len(devices) != count or any(d.get("hwmodel") != model for d in devices):
+        return {"name": "gpu.ordered", "ok": False, "detail": f"ordered {tier} ({count}x {model}), NVIDIA signed {signed}"}
+    shared = ", the same for H100 and H200" if model == "GH100" else ""
+    return {"name": "gpu.ordered", "ok": True, "detail": f"ordered {tier}, NVIDIA signed {signed}{shared}"}
+
+
+def verify_gpu(folder: Path, challenge: str, *, offline: bool = False, accept_offline_tcb: bool = False,
+               tier: Optional[str] = None) -> AttestResult:
     """voltage-verify on bundle.json with OUR challenge (online: Intel PCS and NVIDIA keys are fetched).
 
     ``accept_offline_tcb``: offline, accept that the TCB and revocation come from the bundle's Intel
     collateral (voltage-verify 0.3.0 then names no limit). Passed only to a version that knows it.
+    ``tier``: the tier ordered (h100-small...): the model and number of GPUs NVIDIA signed must be its own.
     """
     try:
         from voltage_verify.bundle import Bundle, BundleError
@@ -201,6 +224,9 @@ def verify_gpu(folder: Path, challenge: str, *, offline: bool = False, accept_of
     options = _known(verify_bundle, accept_offline_tcb=True) if accept_offline_tcb else {}
     report = verify_bundle(bundle, expected_challenge=challenge, online=not offline, **options)
     checks += [{"name": c.name, "ok": c.ok, "detail": c.detail, "required": c.required} for c in report.checks]
+    devices = (report.facts.get("nvidia") or {}).get("devices") or []
+    if devices:  # none: the NVIDIA checks above have failed already
+        checks.append(_check_ordered(tier, devices))
     facts = {k: v for k, v in report.facts.items() if k in ("tdx", "nvidia", "commitment_sha256")}
     limits = [str(limit) for limit in getattr(report, "limits", None) or []]  # Report.limits: 0.3.0 and later
     return _result(TEE["vm"], challenge, checks, bundle_path=str(bundle_path), facts=facts, limits=limits)

@@ -168,6 +168,47 @@ def test_limits_never_turn_a_failed_check_into_a_pass(tmp_path: Path, monkeypatc
     assert result.limits == [OFFLINE_LIMIT]
 
 
+# ------------------------------------------------------------------ the GPU proven, against the tier ordered
+
+def _signed(monkeypatch: pytest.MonkeyPatch, model: str, count: int) -> None:
+    devices = [{"name": f"GPU-{i}", "hwmodel": model} for i in range(count)]
+    _fake_verifier(monkeypatch, SimpleNamespace(checks=[], facts={"nvidia": {"devices": devices}}, limits=[]), knows_accept=True)
+
+
+def _ordered(result: Any) -> dict:
+    return next(c for c in result.checks if c["name"] == "gpu.ordered")
+
+
+@pytest.mark.parametrize(("tier", "model", "count"), [
+    ("rtx6000b-small", "GB20X", 1), ("h100-small", "GH100", 1), ("h200-small", "GH100", 1), ("h100-xlarge", "GH100", 8),
+    ("h200-xlarge", "GH100", 8), ("b300-xlarge", "GB110", 8)])
+def test_the_gpu_ordered_is_the_gpu_proven(tmp_path: Path, monkeypatch, tier: str, model: str, count: int) -> None:
+    out = attest.extract_archive(_gpu_archive(tmp_path), tmp_path / "out")
+    _signed(monkeypatch, model, count)
+    result = attest.verify_gpu(out, GOOD_CHALLENGE, tier=tier)
+    assert result.verified and _ordered(result)["ok"] and f"{count}x {model}" in _ordered(result)["detail"]
+    # NVIDIA signs GH100 for the H100 and the H200: said, never claimed as told apart.
+    assert ("H100 and H200" in _ordered(result)["detail"]) is (model == "GH100")
+
+
+@pytest.mark.parametrize(("tier", "model", "count"), [
+    ("h100-small", "GB20X", 1), ("rtx6000b-small", "GH100", 1), ("h100-xlarge", "GH100", 1), ("h200-small", "GH100", 8)])
+def test_another_gpu_than_the_one_ordered_fails(tmp_path: Path, monkeypatch, tier: str, model: str, count: int) -> None:
+    out = attest.extract_archive(_gpu_archive(tmp_path), tmp_path / "out")
+    _signed(monkeypatch, model, count)
+    result = attest.verify_gpu(out, GOOD_CHALLENGE, tier=tier)
+    assert not result.verified and result.failed == ["gpu.ordered"]
+    assert tier in _ordered(result)["detail"] and f"NVIDIA signed {count}x {model}" in _ordered(result)["detail"]
+
+
+def test_a_tier_this_version_does_not_know_is_not_compared_and_says_so(tmp_path: Path, monkeypatch) -> None:
+    out = attest.extract_archive(_gpu_archive(tmp_path), tmp_path / "out")
+    _signed(monkeypatch, "GH100", 1)
+    for tier in ("z900-small", "h100-medium", None):
+        result = attest.verify_gpu(out, GOOD_CHALLENGE, tier=tier)
+        assert result.verified and not _ordered(result)["ok"] and "not compared" in _ordered(result)["detail"]
+
+
 # ------------------------------------------------------------------ CPU (AMD SEV-SNP)
 # The check that counts runs here: chain and VCEK fetched again from AMD into a new folder,
 # pinned ARK, never the certificates of the archive (they come from the VM).

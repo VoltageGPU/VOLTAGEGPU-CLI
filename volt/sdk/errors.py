@@ -41,6 +41,10 @@ class ConfigError(VoltageGPUError):
     """The client cannot be configured (no API key, unsafe base URL...)."""
 
 
+class ApiKeyError(ConfigError):
+    """No API key, or a malformed one: exit code 3 for `voltagegpu` and `vgpu` alike."""
+
+
 class ApiError(VoltageGPUError):
     """The API answered with an error, or could not be reached.
 
@@ -79,4 +83,4 @@ class ApiError(VoltageGPUError):
         return cls(status_code, f"HTTP {status_code}")
 
 
-__all__ = ["VoltageGPUError", "ConfigError", "ApiError", "scrub"]
+__all__ = ["VoltageGPUError", "ConfigError", "ApiKeyError", "ApiError", "scrub"]

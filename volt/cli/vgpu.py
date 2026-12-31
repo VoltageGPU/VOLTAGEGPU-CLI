@@ -109,6 +109,39 @@ def _emit(as_json: bool, data: Any, human: str) -> None:
     click.echo(json.dumps(data, indent=2, default=str) if as_json else human)
 
 
+def keep_or_release(client: Any, result: Mapping[str, Any], ceiling: Optional[float], option: str) -> None:
+    """The price charged, known only once the machine is started, against the ceiling given.
+
+    Above it, the machine is released at once. Raises Fail with what really happened to it.
+    """
+    price = result["hourly_price"]
+    if ceiling is None or (price is not None and price <= ceiling + 1e-9):
+        return
+    name = result["name"]
+    what = f"{name} started at {_money(price)}, above {option} {ceiling:g}: the price rose after it was listed."
+    extra = {"id": result["id"], "hourly_price": price}
+    try:
+        gone = release(client, Instance(id=result["id"], kind=result["kind"], status="RUNNING", name=name))
+    except ApiError as exc:
+        raise Fail(1, f"{what} Its release is not confirmed ({exc.message}): it may still run and be billed. "
+                      f"Run `vgpu rm {name} -y`.", "OVER_MAX_PRICE_NOT_RELEASED", {**extra, "released": False}) from None
+    NameStore().remove_id(result["id"])
+    refund = gone["prepaid_refund"]
+    back = f"${refund:.2f} of the prepaid hour came back" if refund is not None else "check your balance for the prepaid hour"
+    raise Fail(7, f"{what} It was released at once; {back}.", "OVER_MAX_PRICE", {**extra, "released": True, "prepaid_refund": refund})
+
+
+def ready_fields(client: Any, result: Mapping[str, Any], ttl: str, timeout: Optional[int]) -> Dict[str, Any]:
+    """SSH once waited for (``timeout`` None: no wait), and the stop time the server gave, or that it gave none."""
+    inst = _wait_ready_client(client, result["id"], timeout) if timeout is not None else None
+    stop = result.get("hard_stop_at") or (inst.hard_stop_at if inst else None)
+    fields = {**_ssh_fields(inst), "hard_stop_at": stop}
+    if not stop:
+        fields["stop_note"] = (f"stop time not confirmed by the server (asked: {ttl}); "
+                               f"release it yourself with `vgpu rm {result['name']} -y`")
+    return fields
+
+
 def _state(ctx: click.Context) -> AppState:
     return ctx.ensure_object(AppState)
 
@@ -213,7 +246,7 @@ def _ssh_fields(inst: Optional[Instance]) -> Dict[str, Any]:
 @click.option("--ttl", required=True, help="Deadline: 45m, 1h, 6h, 2d. Mandatory: the machine stops by itself then.")
 @click.option("--kind", type=click.Choice(KINDS), help="Look the tier up in this kind only.")
 @click.option("--image", help="Sandbox image (ubuntu-24.04 by default).")
-@click.option("--max-price", type=float, help="Refuse if the hourly price is above this (USD).")
+@click.option("--max-price", type=float, help="Refuse if the hourly price is above this (USD); released at once if the price charged is.")
 @click.option("-y", "--yes", is_flag=True, help="Do not ask for confirmation (required when not in a terminal).")
 @click.option("--wait/--no-wait", default=True, help="Wait until SSH answers (default).")
 @click.option("--timeout", default=900, show_default=True, help="Seconds to wait for SSH.")
@@ -255,10 +288,12 @@ def up_cmd(ctx: click.Context, tier: str, name: str, ttl: str, kind: Optional[st
         raise
     secret = result.pop("_sudo_password", None)
     names.put(name, {"id": result["id"], "kind": result["kind"], "tier": tier, "created_at": datetime.now(timezone.utc).isoformat()})
-    result.update(_ssh_fields(_wait_ready_client(client, result["id"], timeout) if wait else None))
+    keep_or_release(client, result, max_price, "--max-price")
+    result.update(ready_fields(client, result, ttl, timeout if wait else None))
     if show_secret and secret:
         result["sudo_password"] = secret
-    human = (f"Started {name} ({result['id']}), {offer.kind} {tier}, {_money(result['hourly_price'])}, stops after {ttl}.\n"
+    stop = f"stops at {result['hard_stop_at']}" if result["hard_stop_at"] else result["stop_note"]
+    human = (f"Started {name} ({result['id']}), {offer.kind} {tier}, {_money(result['hourly_price'])}, {stop}.\n"
              + (f"SSH: {result['ssh']}" if result["ssh_ready"]
                 else result.get("note", "Not reachable yet: `vgpu ps` shows when SSH is ready.")))
     _emit(as_json, result, human)
@@ -382,7 +417,8 @@ def attest_machine(client: Any, ref: str, *, out: Optional[str], offline: bool, 
     try:
         extracted = attest.extract_archive(archive, folder / "proof")
         if inst.kind == "vm":
-            result = attest.verify_gpu(extracted, challenge, offline=offline, accept_offline_tcb=accept_offline_tcb)
+            result = attest.verify_gpu(extracted, challenge, offline=offline, accept_offline_tcb=accept_offline_tcb,
+                                       tier=inst.tier)
         else:
             result = attest.verify_cpu(extracted, challenge, snpguest=_tool("snpguest"), runner=_run, vmpl=vmpl)
     except attest.ToolMissing as exc:
@@ -423,6 +459,9 @@ def attest_cmd(ctx: click.Context, ref: str, offline: bool, accept_offline_tcb: 
         human += f" ({data['detail']})"
     if (data.get("facts") or {}).get("vmpl_fallback"):
         human += " (VMPL 0 refused: the guest is not at VMPL 0; report requested at VMPL 1)"
+    for check in data.get("checks") or []:  # the GPU signed against the tier; unsigned data that contradicts the proof
+        if check["name"] == "gpu.ordered" or (check["name"] == "bundle.unsigned" and not check["ok"]):
+            human += f" ({check['detail']})"
     limits = data.get("limits") or []
     if data.get("verified") and limits:  # 2.0.3: what voltage-verify 0.3.0 says an offline VERIFIED did not check
         human += f" (limit: {'; '.join(limits)}; run without --offline, or pass --accept-offline-tcb)"

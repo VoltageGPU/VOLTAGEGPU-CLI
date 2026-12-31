@@ -16,7 +16,7 @@ from ..sdk.config import (
     remove_api_key,
     save_api_key,
 )
-from ..sdk.errors import ApiError, ConfigError
+from ..sdk.errors import ApiError, ApiKeyError
 from .output import console, echo_json, esc, fail, hint, info, is_interactive, money, table, warn
 from .state import AppState, pass_state
 
@@ -84,8 +84,8 @@ def config_cmd(state: AppState) -> None:
     """Show where the API key comes from (masked) and the API base URL."""
     try:
         cfg = Config.load(base_url=state.base_url)
-    except ConfigError as exc:
-        fail(str(exc))
+    except ApiKeyError as exc:
+        fail(str(exc), code=3)
     info(f"API base URL  {esc(cfg.base_url)}")
     info(f"API key       {esc(cfg.masked_key)}  from {esc(cfg.source)}")
     warning = permissions_warning(default_config_path())

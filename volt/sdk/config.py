@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Mapping, Optional
 from urllib.parse import urlsplit
 
-from .errors import ConfigError
+from .errors import ApiKeyError, ConfigError
 
 DEFAULT_BASE_URL = "https://api.voltagegpu.com/api"
 API_KEY_ENV_VARS = ("VOLT_API_KEY", "VOLTAGEGPU_API_KEY")
@@ -174,12 +174,12 @@ class Config:
             key = _read_key_file(path)
             source = f"file ({path})" if key else ""
         if not key:
-            raise ConfigError(
+            raise ApiKeyError(
                 "No API key found. Create one at "
                 f"{API_KEYS_PAGE}, then run `voltagegpu login` or export VOLT_API_KEY=volt_..."
             )
         if not is_valid_api_key(key):
-            raise ConfigError(f"The API key from {source} is malformed: VoltageGPU keys start with volt_.")
+            raise ApiKeyError(f"The API key from {source} is malformed: VoltageGPU keys start with volt_.")
         url = validate_base_url(
             base_url or environ.get(BASE_URL_ENV_VAR) or DEFAULT_BASE_URL,
             allow_custom=environ.get(ALLOW_CUSTOM_BASE_URL_ENV_VAR) == "1",
