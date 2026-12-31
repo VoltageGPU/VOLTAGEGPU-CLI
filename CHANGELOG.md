@@ -4,6 +4,27 @@ All notable changes to `voltagegpu-cli` are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [2.0.6] - 2026-12-31
+
+### Added
+- `vgpu attest` (and the MCP tool) compares the GPUs that NVIDIA signed with the tier you ordered,
+  model and number: another one fails on `gpu.ordered`, exit 8. The result line names both. NVIDIA
+  signs the same model, `GH100`, for the H100 and the H200, so one passed off as the other is not
+  detected, and the line says so. A tier this version does not know is reported as not compared.
+- `vgpu attest` also shows the `bundle.unsigned` warning of voltage-verify 0.6.1.
+
+### Fixed
+- `vgpu up --max-price` (`max_hourly_price` for the MCP tool) only looked at the price listed. The
+  price charged, given by the server once the machine is started, is now compared too: above the
+  ceiling the machine is released at once, exit 7, and the message says what came back. If the
+  release is not confirmed: exit 1, `OVER_MAX_PRICE_NOT_RELEASED`, and the command to run.
+- `vgpu up` said `stops after 1h` whatever the server answered. It now gives the stop time the server
+  returned, or says that none was confirmed (`stop_note` in the JSON) and how to release the machine.
+
+### Changed
+- `voltagegpu` exits with 3 when the API key is missing or malformed, as `vgpu` does. It was 2, and 1
+  for `voltagegpu config`.
+
 ## [2.0.5] - 2026-12-29
 
 For Confidential VMs, Confidential CPU tiers, dedicated machines and sandboxes. Since 6 December
